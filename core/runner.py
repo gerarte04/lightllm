@@ -1,6 +1,7 @@
 import torch
 
 from core.cache import Cache
+from core.device import resolve_device, resolve_dtype
 from core.model import Transformer, SlotContext
 from core.sampler import Sampler
 from core.sequence import Batch, BatchPhase, Sequence
@@ -10,14 +11,18 @@ class ModelRunner:
     """
     PREFILL: left-padded prompt batch, real K/V written compactly into slots.
     DECODE:  (B,1) last tokens, per-row slot/position and a mask over the slot.
+
+    device=None keeps the model's device; "auto" picks cuda -> mps -> cpu.
+    The model is moved to the resolved device/dtype so it always matches the
+    KV cache allocated here.
     """
 
     def __init__(self, model: Transformer, max_seqs: int, max_len: int = None,
                  device=None, dtype=None, pad_id: int = None):
-        self.model = model.eval()
-        cfg = model.config
-        self.device = device or next(model.parameters()).device
-        self.dtype = dtype or next(model.parameters()).dtype
+        self.device = resolve_device(device) if device is not None else next(model.parameters()).device
+        self.dtype = resolve_dtype(dtype, self.device) if dtype is not None else next(model.parameters()).dtype
+        self.model = model.to(device=self.device, dtype=self.dtype).eval()
+        cfg = self.model.config
         head_dim = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
         ctx_len = getattr(cfg, "max_position_embeddings", None)
         self.max_len = min(max_len or ctx_len, ctx_len) if ctx_len else (max_len or 8192)

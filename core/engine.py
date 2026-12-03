@@ -67,10 +67,12 @@ def make_engine(
         max_seqs: int, 
         max_len: int = None,
         eos_id: int = None,
-        device: torch.device = None,
-        dtype: torch.dtype = None,
+        device: torch.device | str | None = None,
+        dtype: torch.dtype | str | None = None,
         pad_id: int = None
         ) -> Engine:
+    """device=None keeps the model's device; "auto" (or an unavailable device)
+    resolves along the cuda -> mps -> cpu fallback chain (see core.device)."""
     cfg = model.config
     if eos_id is None:
         eos_id = getattr(cfg, "eos_token_id", 2)

@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 from transformers import AutoConfig, AutoTokenizer
 
+from core.device import resolve_device
 from tests.helpers import MODEL_ID, load_our_model, make_cache
 
 PROMPTS = [
@@ -80,11 +81,13 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--temperature", type=float, default=0.0, help="0 = greedy")
-    ap.add_argument("--device", default="cpu")
+    ap.add_argument("--device", default="auto",
+                    help="auto | cuda | mps | cpu; auto and unavailable devices "
+                         "fall back cuda -> mps -> cpu (default: auto)")
     ap.add_argument("--prompt", action="append", help="override prompts (repeatable)")
     args = ap.parse_args()
 
-    device = torch.device(args.device)
+    device = resolve_device(args.device)
     config = AutoConfig.from_pretrained(MODEL_ID)
     tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
     if tokenizer.pad_token_id is None:

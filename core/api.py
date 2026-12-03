@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from core.device import resolve_device, resolve_dtype
 from core.engine import Engine, make_engine
 from core.sequence import SeqStatus
 
@@ -158,9 +159,10 @@ def build_chat_prompt_ids(tokenizer, messages: list[dict]) -> list[int]:
 
 
 def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
-               model_name: str = "local-model") -> FastAPI:
+               model_name: str = "local-model", device=None, dtype=None) -> FastAPI:
     engine = make_engine(model, max_seqs=max_seqs, max_len=max_len,
-                         eos_id=tokenizer.eos_token_id, pad_id=tokenizer.pad_token_id)
+                         eos_id=tokenizer.eos_token_id, pad_id=tokenizer.pad_token_id,
+                         device=device, dtype=dtype)
     service = InferenceService(engine, tokenizer)
 
     @asynccontextmanager
@@ -281,13 +283,21 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
     return app
 
 
-def load_model(model_id: str, device: str = "cpu"):
+def load_model(model_id: str, device: str = None, dtype: str = None):
+    """Load HF weights into core.model.Transformer on the resolved device.
+
+    device=None / "auto" picks the first available of cuda -> mps -> cpu
+    (LIGHTLLM_DEVICE overrides); an unavailable explicit device falls back
+    along the same chain. dtype=None keeps float32.
+    """
     import torch
     from huggingface_hub import hf_hub_download
     from safetensors.torch import load_file
     from transformers import AutoConfig, AutoTokenizer
     from core.model import Transformer
 
+    device = resolve_device(device)
+    dtype = resolve_dtype(dtype, device)
     config = AutoConfig.from_pretrained(model_id)
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     if tokenizer.pad_token_id is None:
@@ -297,7 +307,7 @@ def load_model(model_id: str, device: str = "cpu"):
     if config.tie_word_embeddings and "lm_head.weight" not in state_dict:
         state_dict["lm_head.weight"] = state_dict["model.embed_tokens.weight"]
     model.load_state_dict(state_dict, strict=True)
-    model = model.to(device=device, dtype=torch.float32).eval()
+    model = model.to(device=device, dtype=dtype).eval()
     return model, tokenizer, config
 
 
@@ -307,14 +317,21 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-id", default="Qwen/Qwen3-0.6B")
-    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--device", default="auto",
+                        help="auto | cuda | mps | cpu; auto and unavailable devices "
+                             "fall back cuda -> mps -> cpu (default: auto)")
+    parser.add_argument("--dtype", default="float32",
+                        choices=["float32", "float16", "bfloat16"],
+                        help="model precision (default: float32)")
     parser.add_argument("--max-seqs", type=int, default=8)
     parser.add_argument("--max-len", type=int, default=2048)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
 
-    model, tokenizer, _ = load_model(args.model_id, args.device)
+    model, tokenizer, _ = load_model(args.model_id, args.device, args.dtype)
+    param = next(model.parameters())
+    print(f"model: {args.model_id} | device: {param.device} | dtype: {param.dtype}")
     app = create_app(model, tokenizer, max_seqs=args.max_seqs, max_len=args.max_len,
                      model_name=args.model_id)
     uvicorn.run(app, host=args.host, port=args.port)

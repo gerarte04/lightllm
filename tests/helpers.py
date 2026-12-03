@@ -9,6 +9,7 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 
 from core.cache import Cache
+from core.device import synchronize
 from core.model import Transformer
 
 MODEL_ID = "Qwen/Qwen3-0.6B"
@@ -48,7 +49,4 @@ def make_cache(config, batch_size: int, max_len: int, device, dtype=torch.float3
 
 
 def sync(device):
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-    elif device.type == "mps":
-        torch.mps.synchronize()
+    synchronize(device)

@@ -7,7 +7,7 @@ Greedy decoding by default, so the two runs must produce identical tokens.
 
 Usage:
     python scripts/compare_tokens_per_sec.py
-    python scripts/compare_tokens_per_sec.py --max-tokens 500 --device mps --repeats 3
+    python scripts/compare_tokens_per_sec.py --max-tokens 500 --device cuda --repeats 3
 """
 
 import argparse
@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 from transformers import AutoConfig, AutoTokenizer
 
+from core.device import resolve_device
 from tests.helpers import MODEL_ID, load_our_model, make_cache, sync
 
 
@@ -75,7 +76,9 @@ def main():
                         help="input text (prompt)")
     parser.add_argument("--max-tokens", type=int, default=500,
                         help="number of new tokens to generate (default: 500)")
-    parser.add_argument("--device", default="cpu", help="cpu | cuda | mps")
+    parser.add_argument("--device", default="auto",
+                        help="auto | cuda | mps | cpu; auto and unavailable devices "
+                             "fall back cuda -> mps -> cpu (default: auto)")
     parser.add_argument("--repeats", type=int, default=1,
                         help="timed runs per configuration (default: 1)")
     parser.add_argument("--warmup", type=int, default=8,
@@ -87,7 +90,7 @@ def main():
     parser.add_argument("--seed", type=int, default=0, help="RNG seed for sampling (default: 0)")
     args = parser.parse_args()
 
-    device = torch.device(args.device)
+    device = resolve_device(args.device)
     config = AutoConfig.from_pretrained(MODEL_ID)
     tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
     model = load_our_model(config, device)

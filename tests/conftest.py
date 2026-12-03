@@ -1,24 +1,18 @@
-import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
-import torch
 from transformers import AutoConfig, AutoTokenizer
 
+from core.device import resolve_device
 from tests.helpers import MODEL_ID, load_our_model
 
 
 def pick_device():
-    """LIGHTLLM_DEVICE overrides; otherwise MPS when available, else CPU."""
-    name = os.environ.get("LIGHTLLM_DEVICE")
-    if name:
-        return torch.device(name)
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    return torch.device("cpu")
+    """LIGHTLLM_DEVICE overrides; otherwise cuda -> mps -> cpu."""
+    return resolve_device()
 
 
 @pytest.fixture(scope="session")
