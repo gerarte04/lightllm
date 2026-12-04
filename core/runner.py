@@ -3,9 +3,9 @@ import torch
 from core.cache import PagedKVCache
 from core.cache_manager import CacheManager
 from core.device import resolve_device, resolve_dtype
-from core.model import Transformer, PagedContext
+from core.model import Transformer, get_head_dim
 from core.sampler import Sampler
-from core.sequence import Batch, BatchPhase, Sequence
+from core.sequence import Batch, BatchPhase, Sequence, pad_rows
 
 
 class ModelRunner:
@@ -21,79 +21,58 @@ class ModelRunner:
         self.dtype = resolve_dtype(dtype, self.device) if dtype is not None else next(model.parameters()).dtype
         self.model = model.to(device=self.device, dtype=self.dtype).eval()
         cfg = self.model.config
-        head_dim = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
         ctx_len = getattr(cfg, "max_position_embeddings", None)
         self.max_len = min(max_len or ctx_len, ctx_len) if ctx_len else (max_len or 8192)
         self.pad_id = pad_id if pad_id is not None else (
             getattr(cfg, "pad_token_id", None) or getattr(cfg, "eos_token_id", None) or 0)
-        self.block_size = block_size
         num_blocks = max_seqs * ((self.max_len + block_size - 1) // block_size)
         self.cache = PagedKVCache(cfg.num_hidden_layers, num_blocks, block_size,
-                                  cfg.num_key_value_heads, head_dim, self.dtype, self.device)
-        self.cm = CacheManager(self.cache, block_size=block_size, max_seqs=max_seqs)
+                                  cfg.num_key_value_heads, get_head_dim(cfg), self.dtype, self.device)
+        self.cm = CacheManager(self.cache)
 
     @torch.no_grad()
     def run(self, batch: Batch) -> list[int]:
-        if not batch.seqs:
-            return []
         if batch.phase is BatchPhase.PREFILL:
             return self._prefill(batch.seqs)
         return self._decode(batch.seqs)
 
     def _prefill(self, seqs: list[Sequence]) -> list[int]:
-        B = len(seqs)
-        T = max(len(s.prompt_ids) for s in seqs)
-        input_ids = torch.full((B, T), self.pad_id, dtype=torch.long, device=self.device)
-        pad_size = torch.zeros(B, dtype=torch.long, device=self.device)
-        for b, s in enumerate(seqs):
-            p = len(s.prompt_ids)
-            input_ids[b, T - p:] = torch.tensor(s.prompt_ids, dtype=torch.long, device=self.device)
-            pad_size[b] = T - p
-
-        seq_ids = [s.seq_id for s in seqs]
-        lens = [len(s.prompt_ids) for s in seqs]
-        # prompt blocks were allocated by Scheduler -> CacheManager.allocate
-        slot_mapping = self.cm.prefill_slot_mapping(seq_ids, lens, self.device)
-        ctx = PagedContext(slot_mapping=slot_mapping)
-        logits = self.model(input_ids, cache=self.cache, pad_size=pad_size, ctx=ctx)  # (B,T,V)
-        history = input_ids if self._penalties(seqs) else None
-        nxt = self._sampler(seqs)(logits[:, -1, :], history=history, pad_size=pad_size)
-        return nxt[:, 0].tolist()
+        input_ids, pad_size = pad_rows([s.prompt_ids for s in seqs], self.pad_id, self.device)  # (B,T)
+        # prompt blocks were reserved by Scheduler -> CacheManager.allocate
+        ctx = self.cm.prefill_context([s.seq_id for s in seqs], [len(s.prompt_ids) for s in seqs], self.device)
+        logits = self.model(input_ids, cache=self.cache, pad_size=pad_size, ctx=ctx)          # (B,T,V)
+        return self._sample(seqs, logits[:, -1, :], history=(input_ids, pad_size))
 
     def _decode(self, seqs: list[Sequence]) -> list[int]:
-        B = len(seqs)
-        input_ids = torch.tensor([[s.last_token] for s in seqs], dtype=torch.long, device=self.device)  # (B,1)
+        input_ids = torch.tensor([s.last_token for s in seqs], device=self.device)[:, None]    # (B,1)
         seq_ids = [s.seq_id for s in seqs]
-        for sid in seq_ids:                       # allocate the slot for the new token
+        for sid in seq_ids:                       # reserve the slot for the new token
             self.cm.append_tokens(sid, 1)
-        ctx = PagedContext(
-            slot_mapping=self.cm.decode_slot_mapping(seq_ids, 1, self.device),
-            block_tables=self.cm.block_tables(seq_ids, self.device),
-            seq_lens=self.cm.seq_lens(seq_ids, self.device))
-        logits = self.model(input_ids, cache=self.cache, ctx=ctx)           # (B,1,V)
-        history, pad_size = self._history(seqs) if self._penalties(seqs) else (None, None)
-        nxt = self._sampler(seqs)(logits[:, 0, :], history=history, pad_size=pad_size)
+        ctx = self.cm.decode_context(seq_ids, 1, self.device)
+        logits = self.model(input_ids, cache=self.cache, ctx=ctx)                             # (B,1,V)
+        history = None
+        if self._penalties(seqs):
+            history = pad_rows([s.prompt_ids + s.output_ids for s in seqs], self.pad_id, self.device)
+        return self._sample(seqs, logits[:, 0, :], history)
+
+    def _sample(self, seqs: list[Sequence], logits: torch.Tensor, history=None) -> list[int]:
+        """logits (B,V); history is an optional (ids, pad_size) pair."""
+        if not self._penalties(seqs):
+            history = None
+        ids, pad_size = history or (None, None)
+        nxt = self._sampler(seqs)(logits, history=ids, pad_size=pad_size)   # (B,1)
         return nxt[:, 0].tolist()
 
     @staticmethod
     def _sampler(seqs: list[Sequence]) -> Sampler:
+        params = [s.sampling for s in seqs]
         return Sampler(
-            temperature=[s.temperature for s in seqs],
-            top_k=[s.top_k for s in seqs],
-            top_p=[s.top_p for s in seqs],
-            repetition_penalty=[s.repetition_penalty for s in seqs],
-            no_repeat_ngram_size=[s.no_repeat_ngram_size for s in seqs])
+            temperature=[p.temperature for p in params],
+            top_k=[p.top_k for p in params],
+            top_p=[p.top_p for p in params],
+            repetition_penalty=[p.repetition_penalty for p in params],
+            no_repeat_ngram_size=[p.no_repeat_ngram_size for p in params])
 
     @staticmethod
     def _penalties(seqs: list[Sequence]) -> bool:
-        return any(s.repetition_penalty != 1.0 or s.no_repeat_ngram_size > 0 for s in seqs)
-
-    def _history(self, seqs: list[Sequence]):
-        rows = [s.prompt_ids + s.output_ids for s in seqs]
-        W = max(len(r) for r in rows)
-        hist = torch.full((len(seqs), W), self.pad_id, dtype=torch.long, device=self.device)
-        pad_size = torch.zeros(len(seqs), dtype=torch.long, device=self.device)
-        for b, r in enumerate(rows):
-            hist[b, W - len(r):] = torch.tensor(r, dtype=torch.long, device=self.device)
-            pad_size[b] = W - len(r)
-        return hist, pad_size
+        return any(s.sampling.repetition_penalty != 1.0 or s.sampling.no_repeat_ngram_size > 0 for s in seqs)

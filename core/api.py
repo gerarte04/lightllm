@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -13,14 +14,15 @@ from pydantic import BaseModel
 
 from core.device import resolve_device, resolve_dtype
 from core.engine import Engine, make_engine
-from core.sequence import SeqStatus
+from core.sequence import SAMPLING_FIELDS, SamplingParams, Sequence, SeqStatus
 
-DEFAULT_MAX_TOKENS = 256
+# API defaults differ from SamplingParams only in temperature (1.0 vs greedy 0.0).
+API_DEFAULTS = SamplingParams(temperature=1.0)
 
 
 @dataclass
 class RequestState:
-    seq: object
+    seq: Sequence
     queue: asyncio.Queue = field(default_factory=asyncio.Queue)
 
 
@@ -65,8 +67,8 @@ class InferenceService:
                     if seq.status is SeqStatus.FINISHED:
                         st.queue.put_nowait(None)
 
-    def submit(self, prompt_ids, **params) -> RequestState:
-        seq = self.engine.add_request(prompt_ids, **params)
+    def submit(self, prompt_ids, sampling: SamplingParams) -> RequestState:
+        seq = self.engine.add_request(prompt_ids, **vars(sampling))
         st = RequestState(seq=seq)
         self.active[seq.seq_id] = st
         if seq.status is SeqStatus.FINISHED:
@@ -100,43 +102,34 @@ class ChatMessage(BaseModel):
     content: str
 
 
-class ChatCompletionRequest(BaseModel):
+class SamplingRequest(BaseModel):
+    """Shared by both request models; None means the API default."""
+    max_tokens: int | None = None
+    temperature: float | None = 1.0
+    top_p: float | None = 1.0
+    top_k: int | None = 0
+    repetition_penalty: float | None = 1.0
+    no_repeat_ngram_size: int | None = 0
+
+
+class ChatCompletionRequest(SamplingRequest):
     model: str | None = None
     messages: list[ChatMessage]
-    max_tokens: int | None = None
-    temperature: float | None = 1.0
-    top_p: float | None = 1.0
-    top_k: int | None = 0
-    repetition_penalty: float | None = 1.0
-    no_repeat_ngram_size: int | None = 0
     stream: bool = False
 
 
-class CompletionRequest(BaseModel):
+class CompletionRequest(SamplingRequest):
     model: str | None = None
     prompt: str | list[str] = ""
-    max_tokens: int | None = None
-    temperature: float | None = 1.0
-    top_p: float | None = 1.0
-    top_k: int | None = 0
-    repetition_penalty: float | None = 1.0
-    no_repeat_ngram_size: int | None = 0
     stream: bool = False
 
 
-def _sampling_params(req) -> dict:
-    return dict(
-        max_tokens=req.max_tokens if req.max_tokens is not None else DEFAULT_MAX_TOKENS,
-        temperature=req.temperature if req.temperature is not None else 1.0,
-        top_p=req.top_p if req.top_p is not None else 1.0,
-        top_k=req.top_k or 0,
-        repetition_penalty=req.repetition_penalty if req.repetition_penalty is not None else 1.0,
-        no_repeat_ngram_size=req.no_repeat_ngram_size or 0,
-    )
+def _sampling_params(req: SamplingRequest) -> SamplingParams:
+    given = {name: getattr(req, name) for name in SAMPLING_FIELDS}
+    return replace(API_DEFAULTS, **{k: v for k, v in given.items() if v is not None})
 
 
 def _sse(payload: dict) -> str:
-    import json
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
@@ -205,7 +198,7 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
         prompt_ids = tokenizer(prompt).input_ids
         if not prompt_ids:
             raise HTTPException(status_code=400, detail="prompt is empty")
-        st = service.submit(prompt_ids, **_sampling_params(req))
+        st = service.submit(prompt_ids, _sampling_params(req))
         rid = f"cmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
 
@@ -244,7 +237,7 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
             raise HTTPException(status_code=400, detail="messages is empty")
         prompt_ids = build_chat_prompt_ids(
             tokenizer, [{"role": m.role, "content": m.content} for m in req.messages])
-        st = service.submit(prompt_ids, **_sampling_params(req))
+        st = service.submit(prompt_ids, _sampling_params(req))
         rid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
 

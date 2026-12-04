@@ -1,4 +1,16 @@
 import torch
+from dataclasses import dataclass
+
+
+@dataclass
+class PagedContext:
+    """Paged cache view for one attention pass (slot_mapping is row-major).
+
+    block_tables set -> decode from the cache; unset -> prefill over in-batch K/V.
+    """
+    slot_mapping: torch.Tensor                  # (N,) int64
+    block_tables: torch.Tensor | None = None    # (B, max_blocks) int32
+    seq_lens: torch.Tensor | None = None        # (B,) int64, length after write
 
 
 class PagedKVCache:
@@ -57,8 +69,3 @@ class PagedKVCache:
         k = k.reshape(B, mb * bs, H, D).permute(0, 2, 1, 3).contiguous()
         v = v.reshape(B, mb * bs, H, D).permute(0, 2, 1, 3).contiguous()
         return k, v
-
-    def copy_block(self, src_block: int, dst_block: int) -> None:
-        """Copy content of the physical block on all layers (for CoW)."""
-        self.k_cache[:, dst_block].copy_(self.k_cache[:, src_block])
-        self.v_cache[:, dst_block].copy_(self.v_cache[:, src_block])

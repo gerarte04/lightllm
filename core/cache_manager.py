@@ -3,20 +3,18 @@ from __future__ import annotations
 import torch
 
 from core.block_allocator import BlockAllocator
-from core.cache import PagedKVCache
+from core.cache import PagedContext, PagedKVCache
 from core.sequence import Sequence
 
 
 class CacheManager:
-    """Owns the paged KV cache: per-sequence block tables, lengths and slot
-    mapping, plus the batch tensors the ModelRunner turns into a PagedContext."""
+    """Owns the paged KV cache: per-sequence block tables and lengths, plus the
+    PagedContext (slot mapping, block tables, seq lens) of each batch."""
 
-    def __init__(self, cache: PagedKVCache, block_size: int = None, max_seqs: int = None):
+    def __init__(self, cache: PagedKVCache):
         self.cache = cache
-        self.block_size = block_size or cache.block_size
+        self.block_size = cache.block_size
         self.allocator = BlockAllocator(cache.num_blocks)
-        self.max_seqs = max_seqs
-        self.active: set[int] = set()
         self.seq_block_tables: dict[int, list[int]] = {}
         self.seq_lengths: dict[int, int] = {}
 
@@ -24,65 +22,47 @@ class CacheManager:
     def num_free_blocks(self) -> int:
         return self.allocator.num_free
 
-    # --- scheduler admission ----------------------------------------------
     def can_allocate(self, seq: Sequence) -> bool:
-        if self.max_seqs is not None and len(self.active) >= self.max_seqs:
-            return False
-        # room for the prompt plus at least one decode token
+        """Room for the prompt plus at least one decode token."""
         needed = (len(seq.prompt_ids) + 1 + self.block_size - 1) // self.block_size
         return self.num_free_blocks >= needed
 
     def allocate(self, seq: Sequence) -> None:
         self.append_tokens(seq.seq_id, len(seq.prompt_ids))
-        self.active.add(seq.seq_id)
 
-    def free(self, seq: Sequence) -> None:
-        self.free_sequence(seq.seq_id)
-
-    # --- per-sequence block bookkeeping -----------------------------------
-    def append_tokens(self, seq_id: int, num_new_tokens: int) -> list[int]:
-        """Allocates blocks for new tokens and returns their slot_mapping."""
+    def append_tokens(self, seq_id: int, num_new_tokens: int) -> None:
+        """Reserve the sequence's next `num_new_tokens` tokens."""
         blocks = self.seq_block_tables.setdefault(seq_id, [])
         cur_len = self.seq_lengths.get(seq_id, 0)
-        slots = []
-
         for pos in range(cur_len, cur_len + num_new_tokens):
-            logical_idx = pos // self.block_size
-            block_offset = pos % self.block_size
-
-            if logical_idx >= len(blocks):
+            if pos % self.block_size == 0:      # first token of a new block
                 blocks.append(self.allocator.allocate())
-
-            physical_block = blocks[logical_idx]
-            slots.append(physical_block * self.block_size + block_offset)
-
         self.seq_lengths[seq_id] = cur_len + num_new_tokens
-        return slots
 
-    def free_sequence(self, seq_id: int) -> None:
+    def free(self, seq_id: int) -> None:
         for block_id in self.seq_block_tables.pop(seq_id, []):
             self.allocator.free(block_id)
         self.seq_lengths.pop(seq_id, None)
-        self.active.discard(seq_id)
 
-    def slots_for_positions(self, seq_id: int, positions) -> list[int]:
+    def _slots(self, seq_id: int, start: int, end: int) -> list[int]:
         blocks = self.seq_block_tables[seq_id]
         bs = self.block_size
-        return [blocks[p // bs] * bs + p % bs for p in positions]
+        return [blocks[p // bs] * bs + p % bs for p in range(start, end)]
 
-    # --- batch tensor builders --------------------------------------------
-    def prefill_slot_mapping(self, seq_ids: list[int], lens: list[int], device) -> torch.Tensor:
-        slots: list[int] = []
-        for sid, n in zip(seq_ids, lens):
-            slots.extend(self.slots_for_positions(sid, range(n)))
-        return torch.tensor(slots, dtype=torch.long, device=device)
+    # --- batch tensors ------------------------------------------------------
+    def prefill_context(self, seq_ids: list[int], lens: list[int], device) -> PagedContext:
+        """Prompt tokens (already reserved), row-major."""
+        slots = [s for sid, n in zip(seq_ids, lens) for s in self._slots(sid, 0, n)]
+        return PagedContext(slot_mapping=torch.tensor(slots, dtype=torch.long, device=device))
 
-    def decode_slot_mapping(self, seq_ids: list[int], n_new: int, device) -> torch.Tensor:
-        slots: list[int] = []
-        for sid in seq_ids:
-            length = self.seq_lengths[sid]
-            slots.extend(self.slots_for_positions(sid, range(length - n_new, length)))
-        return torch.tensor(slots, dtype=torch.long, device=device)
+    def decode_context(self, seq_ids: list[int], n_new: int, device) -> PagedContext:
+        """Last `n_new` tokens of each sequence (already reserved)."""
+        slots = [s for sid in seq_ids
+                 for s in self._slots(sid, self.seq_lengths[sid] - n_new, self.seq_lengths[sid])]
+        return PagedContext(
+            slot_mapping=torch.tensor(slots, dtype=torch.long, device=device),
+            block_tables=self.block_tables(seq_ids, device),
+            seq_lens=self.seq_lens(seq_ids, device))
 
     def block_tables(self, seq_ids: list[int], device) -> torch.Tensor:
         if not seq_ids:

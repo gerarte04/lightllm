@@ -1,23 +1,15 @@
-from dataclasses import dataclass
-
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from core.cache import PagedKVCache
+from core.cache import PagedKVCache, PagedContext
 from core.cache_manager import CacheManager
 from core.sampler import Sampler
+from core.sequence import pad_rows
 
 
-@dataclass
-class PagedContext:
-    """Paged cache view for one attention pass (slot_mapping is row-major).
-
-    block_tables set -> decode from the cache; unset -> prefill over in-batch K/V.
-    """
-    slot_mapping: torch.Tensor                  # (N,) int64
-    block_tables: torch.Tensor | None = None    # (B, max_blocks) int32
-    seq_lens: torch.Tensor | None = None        # (B,) int64, length after write
+def get_head_dim(config) -> int:
+    return getattr(config, "head_dim", None) or config.hidden_size // config.num_attention_heads
 
 
 def rope_cos_sin(T, d, base):
@@ -65,7 +57,7 @@ class GroupQueryAttention(nn.Module):
         self.config = config
         self.num_att_heads = config.num_attention_heads
         self.num_kv_heads = config.num_key_value_heads
-        self.head_dim = getattr(config, "head_dim", None) or config.hidden_size // config.num_attention_heads
+        self.head_dim = get_head_dim(config)
         self.layer_idx = layer_idx
 
         self.q_proj = nn.Linear(config.hidden_size, self.num_att_heads * self.head_dim, bias=False)
@@ -176,7 +168,7 @@ class Model(nn.Module):
         self.layers = nn.ModuleList([Block(config, layer_idx=i) for i in range(config.num_hidden_layers)])
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
-        head_dim = getattr(config, "head_dim", None) or config.hidden_size // config.num_attention_heads
+        head_dim = get_head_dim(config)
         rope_theta = getattr(config, "rope_theta", None)
         if rope_theta is None:
             rope_theta = config.rope_parameters["rope_theta"]
@@ -225,14 +217,6 @@ class Transformer(nn.Module):
             ) -> torch.Tensor:
         return self.lm_head(self.model(x, cache, pad_size, ctx))
 
-    @staticmethod
-    def _assemble_rows(rows: list, fill_id: int, device, dtype) -> torch.Tensor:
-        width = max(t.numel() for t in rows)
-        out = torch.full((len(rows), width), fill_id, dtype=dtype, device=device)
-        for i, t in enumerate(rows):
-            out[i, :t.numel()] = t
-        return out
-
     @torch.no_grad()
     def naive_generate(
             self,
@@ -279,7 +263,7 @@ class Transformer(nn.Module):
             for b in done_idx:
                 outputs[row_ids[b]] = cur[b]
                 if manager is not None:
-                    manager.free_sequence(seq_ids[b])
+                    manager.free(seq_ids[b])
             keep = ~done
             if not keep.any():
                 return True
@@ -289,7 +273,7 @@ class Transformer(nn.Module):
             return False
 
         if max_seq_len is not None and finish(cur.size(1) - cur_pad >= max_seq_len):
-            return self._assemble_rows(outputs, fill_id, device, input_ids.dtype)
+            return pad_rows(outputs, fill_id, device, left=False)[0]
 
         for step in range(max_length):
             if step == 0 or cache is None:
@@ -299,17 +283,13 @@ class Transformer(nn.Module):
                     lens = (cur.size(1) - cur_pad).tolist()
                     for sid, n in zip(seq_ids, lens):
                         manager.append_tokens(sid, n)
-                    slot_mapping = manager.prefill_slot_mapping(seq_ids, lens, device)
-                    ctx = PagedContext(slot_mapping=slot_mapping)
+                    ctx = manager.prefill_context(seq_ids, lens, device)
                 logits = self(tokens, cache=cache, pad_size=cur_pad, ctx=ctx)
             else:
                 tokens = cur[:, -1:]
                 for sid in seq_ids:
                     manager.append_tokens(sid, 1)
-                ctx = PagedContext(
-                    slot_mapping=manager.decode_slot_mapping(seq_ids, 1, device),
-                    block_tables=manager.block_tables(seq_ids, device),
-                    seq_lens=manager.seq_lens(seq_ids, device))
+                ctx = manager.decode_context(seq_ids, 1, device)
                 logits = self(tokens, cache=cache, ctx=ctx)
 
             next_token = sampler(logits[:, -1, :], history=cur, pad_size=cur_pad)
@@ -325,4 +305,4 @@ class Transformer(nn.Module):
 
         for b, i in enumerate(row_ids):  # rows still active when the loop ended
             outputs[i] = cur[b]
-        return self._assemble_rows(outputs, fill_id, device, input_ids.dtype)
+        return pad_rows(outputs, fill_id, device, left=False)[0]
