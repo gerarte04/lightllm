@@ -16,6 +16,8 @@ class Scheduler:
         self.waiting: deque[Sequence] = deque()
         self.running: list[Sequence] = []
         self.eos_id = eos_id
+        # Several special tokens may end a generation (e.g. Qwen3: <|endoftext|>, <|im_end|>).
+        self.eos_ids = set(eos_id) if isinstance(eos_id, (list, tuple, set)) else {eos_id}
         self.max_context = max_context
         self.max_seqs = max_seqs
 
@@ -60,7 +62,7 @@ class Scheduler:
     def _record(self, seq: Sequence, tok: int) -> bool:
         """Append the sampled token; True if the sequence just finished."""
         seq.output_ids.append(int(tok))
-        if tok == self.eos_id:
+        if tok in self.eos_ids and not seq.sampling.ignore_eos:
             seq.finish_reason = "stop"
         elif len(seq.output_ids) >= seq.sampling.max_tokens or seq.num_tokens >= self.max_context:
             seq.finish_reason = "length"

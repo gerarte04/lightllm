@@ -23,6 +23,7 @@ class SamplingParams:
     top_p: float = 1.0
     repetition_penalty: float = 1.0
     no_repeat_ngram_size: int = 0
+    ignore_eos: bool = False       # keep generating past EOS (OpenAI `ignore_eos`)
 
 
 SAMPLING_FIELDS = tuple(f.name for f in fields(SamplingParams))

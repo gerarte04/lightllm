@@ -1,0 +1,9 @@
+transformers
+python=3.14
+pytorch
+safetensors
+pytest
+fastapi
+uvicorn
+httpx
+matplotlib

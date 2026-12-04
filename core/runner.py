@@ -4,6 +4,7 @@ from core.cache import PagedKVCache
 from core.cache_manager import KV_CACHE_MODES, CacheManager, ContiguousCacheManager
 from core.device import resolve_device, resolve_dtype
 from core.model import Transformer, get_head_dim
+from core.profiling import span
 from core.sampler import Sampler
 from core.sequence import Batch, BatchPhase, Sequence, SeqStatus, pad_rows
 
@@ -14,12 +15,13 @@ class ModelRunner:
 
     kv_cache_mode: "paged" allocates blocks as a sequence grows, "contiguous"
     reserves its maximum length up front (see ContiguousCacheManager).
+    kv_tokens: size the KV pool by a token budget instead of max_seqs * max_len.
     device=None keeps the model's device; "auto" picks cuda -> mps -> cpu.
     """
 
     def __init__(self, model: Transformer, max_seqs: int, max_len: int = None,
                  device=None, dtype=None, pad_id: int = None, block_size: int = 16,
-                 kv_cache_mode: str = "paged"):
+                 kv_cache_mode: str = "paged", kv_tokens: int = None):
         if kv_cache_mode not in KV_CACHE_MODES:
             raise ValueError(f"unknown kv cache mode {kv_cache_mode!r}; expected one of {KV_CACHE_MODES}")
         self.kv_cache_mode = kv_cache_mode
@@ -31,8 +33,10 @@ class ModelRunner:
         self.max_len = min(max_len or ctx_len, ctx_len) if ctx_len else (max_len or 8192)
         self.pad_id = pad_id if pad_id is not None else (
             getattr(cfg, "pad_token_id", None) or getattr(cfg, "eos_token_id", None) or 0)
-        num_blocks = max_seqs * ((self.max_len + block_size - 1) // block_size)
-        self.cache = PagedKVCache(cfg.num_hidden_layers, num_blocks, block_size,
+        blocks_per_seq = (self.max_len + block_size - 1) // block_size
+        self.num_blocks = (max_seqs * blocks_per_seq if kv_tokens is None
+                           else max(1, -(-kv_tokens // block_size)))      # ceil
+        self.cache = PagedKVCache(cfg.num_hidden_layers, self.num_blocks, block_size,
                                   cfg.num_key_value_heads, get_head_dim(cfg), self.dtype, self.device)
         self.cm = (ContiguousCacheManager(self.cache, self.max_len) if kv_cache_mode == "contiguous"
                    else CacheManager(self.cache))
@@ -46,8 +50,10 @@ class ModelRunner:
     def _prefill(self, seqs: list[Sequence]) -> list[int]:
         input_ids, pad_size = pad_rows([s.prompt_ids for s in seqs], self.pad_id, self.device)  # (B,T)
         # prompt blocks were reserved by Scheduler -> CacheManager.allocate
-        ctx = self.cm.prefill_context([s.seq_id for s in seqs], [len(s.prompt_ids) for s in seqs], self.device)
-        logits = self.model(input_ids, cache=self.cache, pad_size=pad_size, ctx=ctx)          # (B,T,V)
+        with span("block_table"):
+            ctx = self.cm.prefill_context([s.seq_id for s in seqs], [len(s.prompt_ids) for s in seqs], self.device)
+        # Only the last position is sampled: skip the LM head for the other T-1 positions.
+        logits = self.model(input_ids, cache=self.cache, pad_size=pad_size, ctx=ctx, logits_to_keep=1)
         return self._sample(seqs, logits[:, -1, :], history=(input_ids, pad_size))
 
     def _decode(self, seqs: list[Sequence]) -> list[int]:
@@ -56,10 +62,12 @@ class ModelRunner:
         # Reserve the slot for the new token. A finished row kept by a static batch stays
         # frozen instead: its last token is re-fed into its own last slot, so the row costs
         # compute (the static-batching waste) but grows neither its cache nor its output.
-        for seq in seqs:
-            if seq.status is not SeqStatus.FINISHED:
-                self.cm.append_tokens(seq.seq_id, 1)
-        ctx = self.cm.decode_context(seq_ids, 1, self.device)
+        with span("reserve"):
+            for seq in seqs:
+                if seq.status is not SeqStatus.FINISHED:
+                    self.cm.append_tokens(seq.seq_id, 1)
+        with span("block_table"):
+            ctx = self.cm.decode_context(seq_ids, 1, self.device)
         logits = self.model(input_ids, cache=self.cache, ctx=ctx)                             # (B,1,V)
         history = None
         if self._penalties(seqs):
@@ -71,7 +79,8 @@ class ModelRunner:
         if not self._penalties(seqs):
             history = None
         ids, pad_size = history or (None, None)
-        nxt = self._sampler(seqs)(logits, history=ids, pad_size=pad_size)   # (B,1)
+        with span("sampling"):
+            nxt = self._sampler(seqs)(logits, history=ids, pad_size=pad_size)   # (B,1)
         return nxt[:, 0].tolist()
 
     @staticmethod

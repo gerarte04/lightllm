@@ -4,12 +4,18 @@ from torch.nn import functional as F
 
 from core.cache import PagedKVCache, PagedContext
 from core.cache_manager import CacheManager
+from core.profiling import span
 from core.sampler import Sampler
 from core.sequence import pad_rows
 
 
 def get_head_dim(config) -> int:
     return getattr(config, "head_dim", None) or config.hidden_size // config.num_attention_heads
+
+
+def rope_theta(config) -> float:
+    theta = getattr(config, "rope_theta", None)
+    return theta if theta is not None else config.rope_parameters["rope_theta"]
 
 
 def rope_cos_sin(T, d, base):
@@ -79,26 +85,35 @@ class GroupQueryAttention(nn.Module):
             ) -> torch.Tensor:
         B, T, _ = x.size()
 
-        q = self.q_proj(x).view(B, T, self.num_att_heads, self.head_dim).transpose(1, 2)
-        k = self.k_proj(x).view(B, T, self.num_kv_heads, self.head_dim).transpose(1, 2)
-        v = self.v_proj(x).view(B, T, self.num_kv_heads, self.head_dim).transpose(1, 2)
-        q, k = self.q_norm(q), self.k_norm(k)
+        # The spans partition the layer into disjoint ranges for benchmarks/bench_profiler.py.
+        with span("attn_qkv_proj"):
+            q = self.q_proj(x).view(B, T, self.num_att_heads, self.head_dim).transpose(1, 2)
+            k = self.k_proj(x).view(B, T, self.num_kv_heads, self.head_dim).transpose(1, 2)
+            v = self.v_proj(x).view(B, T, self.num_kv_heads, self.head_dim).transpose(1, 2)
+        with span("attn_rope"):
+            q, k = self.q_norm(q), self.k_norm(k)
 
-        cos, sin = cos.unsqueeze(1), sin.unsqueeze(1)   # (1,1,T,d)
-        q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
+            cos, sin = cos.unsqueeze(1), sin.unsqueeze(1)   # (1,1,T,d)
+            q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
 
         if cache is not None and ctx is None:
             raise ValueError("a PagedContext is required when a paged cache is provided")
 
         if cache is None or ctx.block_tables is None:               # no cache / prefill: in-batch K/V
             if cache is not None:
-                self._write_prefill(k, v, cache, ctx, pad_size)
+                with span("attn_cache_write"):
+                    self._write_prefill(k, v, cache, ctx, pad_size)
             keep = self._causal_pad_keep(T, pad_size, x.device)
         else:                                                       # decode: K/V gathered from the cache
-            self._write_decode(k, v, cache, ctx)
-            k, v = cache.gather(self.layer_idx, ctx.block_tables)
+            with span("attn_cache_write"):
+                self._write_decode(k, v, cache, ctx)
+            with span("attn_gather"):
+                k, v = cache.gather(self.layer_idx, ctx.block_tables)
             keep = self._decode_keep(ctx.seq_lens, T, k.size(2), x.device)
-        return self._attend(q, k, v, keep)
+        with span("attn_sdpa"):
+            out = self._attend(q, k, v, keep)
+        with span("attn_o_proj"):
+            return self.o_proj(out)
 
     # --- cache writes ------------------------------------------------------
     def _write_prefill(self, k, v, cache, ctx, pad_size):
@@ -134,7 +149,7 @@ class GroupQueryAttention(nn.Module):
                                              attn_mask=keep,
                                              enable_gqa=self.num_att_heads > self.num_kv_heads)
         out = out.transpose(1, 2).contiguous().view(q.size(0), q.size(2), -1)
-        return self.o_proj(out)
+        return out                                   # (B,T,H*D): the caller applies o_proj
 
 
 class Block(nn.Module):
@@ -155,9 +170,13 @@ class Block(nn.Module):
             pad_size: torch.Tensor = None,
             ctx: PagedContext = None
             ) -> torch.Tensor:
-        x = x + self.self_attn(self.input_layernorm(x), cos, sin, cache, pad_size, ctx)
-        x = x + self.mlp(self.post_attention_layernorm(x))
-        return x
+        with span("norm_input"):
+            h = self.input_layernorm(x)
+        x = x + self.self_attn(h, cos, sin, cache, pad_size, ctx)
+        with span("norm_post"):
+            h = self.post_attention_layernorm(x)
+        with span("mlp"):
+            return x + self.mlp(h)
 
 
 class Model(nn.Module):
@@ -167,15 +186,14 @@ class Model(nn.Module):
         self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
         self.layers = nn.ModuleList([Block(config, layer_idx=i) for i in range(config.num_hidden_layers)])
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.init_rope_tables()
 
-        head_dim = get_head_dim(config)
-        rope_theta = getattr(config, "rope_theta", None)
-        if rope_theta is None:
-            rope_theta = config.rope_parameters["rope_theta"]
-
-        cos, sin = rope_cos_sin(config.max_position_embeddings, head_dim, base=rope_theta)
-        self.register_buffer("cos", cos, persistent=False)
-        self.register_buffer("sin", sin, persistent=False)
+    def init_rope_tables(self, device=None) -> None:
+        """(Re)build the non-persistent RoPE tables, e.g. after loading on the meta device."""
+        cos, sin = rope_cos_sin(self.config.max_position_embeddings, get_head_dim(self.config),
+                                base=rope_theta(self.config))
+        self.register_buffer("cos", cos.to(device), persistent=False)
+        self.register_buffer("sin", sin.to(device), persistent=False)
 
     def forward(
             self,
@@ -184,7 +202,8 @@ class Model(nn.Module):
             pad_size: torch.Tensor = None,
             ctx: PagedContext = None
             ) -> torch.Tensor:
-        x = self.embed_tokens(x)
+        with span("embed"):
+            x = self.embed_tokens(x)
         B, T, _ = x.shape
         if pad_size is None:
             pad_size = torch.zeros((B,), dtype=torch.long, device=x.device)
@@ -196,7 +215,8 @@ class Model(nn.Module):
         cos, sin = self.cos[positions], self.sin[positions]                            # (B,T,d)
         for layer in self.layers:
             x = layer(x, cos, sin, cache, pad_size, ctx)
-        return self.norm(x)
+        with span("norm_final"):
+            return self.norm(x)
 
 
 class Transformer(nn.Module):
@@ -213,9 +233,19 @@ class Transformer(nn.Module):
             x: torch.Tensor,
             cache: PagedKVCache = None,
             pad_size: torch.Tensor = None,
-            ctx: PagedContext = None
+            ctx: PagedContext = None,
+            logits_to_keep: int | None = None,
             ) -> torch.Tensor:
-        return self.lm_head(self.model(x, cache, pad_size, ctx))
+        """logits_to_keep=N computes the LM head for the last N positions only.
+
+        The full (B,T,V) logits cost B*T*vocab elements; a serving prefill only
+        samples the last position, so the runner passes logits_to_keep=1.
+        """
+        h = self.model(x, cache, pad_size, ctx)
+        if logits_to_keep is not None:
+            h = h[:, -logits_to_keep:, :]
+        with span("lm_head"):
+            return self.lm_head(h)
 
     @torch.no_grad()
     def naive_generate(

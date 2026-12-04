@@ -121,6 +121,7 @@ class SamplingRequest(BaseModel):
     top_k: int | None = 0
     repetition_penalty: float | None = 1.0
     no_repeat_ngram_size: int | None = 0
+    ignore_eos: bool | None = None
 
 
 class ChatCompletionRequest(SamplingRequest):
@@ -163,11 +164,15 @@ def build_chat_prompt_ids(tokenizer, messages: list[dict]) -> list[int]:
 
 def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
                model_name: str = "local-model", device=None, dtype=None,
-                batching_mode: str = "continuous", kv_cache_mode: str = "paged") -> FastAPI:
+                batching_mode: str = "continuous", kv_cache_mode: str = "paged",
+                kv_tokens: int = None, eos_id=None) -> FastAPI:
+    if eos_id is None:
+        eos_id = tokenizer.eos_token_id
     engine = make_engine(model, max_seqs=max_seqs, max_len=max_len,
-                         eos_id=tokenizer.eos_token_id, pad_id=tokenizer.pad_token_id,
+                         eos_id=eos_id, pad_id=tokenizer.pad_token_id,
                          device=device, dtype=dtype,
-                         batching_mode=batching_mode, kv_cache_mode=kv_cache_mode)
+                         batching_mode=batching_mode, kv_cache_mode=kv_cache_mode,
+                         kv_tokens=kv_tokens)
     service = InferenceService(engine, tokenizer)
 
     @asynccontextmanager
@@ -299,10 +304,27 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
     return app
 
 
+def safetensors_files(model_id: str) -> list[str]:
+    """safetensors files of a checkpoint: every shard of model.safetensors.index.json,
+    or the single model.safetensors."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import EntryNotFoundError
+
+    try:
+        with open(hf_hub_download(model_id, "model.safetensors.index.json")) as f:
+            weight_map = json.load(f)["weight_map"]
+    except EntryNotFoundError:
+        return ["model.safetensors"]
+    return sorted(set(weight_map.values()))
+
+
 def load_model(model_id: str, device: str = None, dtype: str = None):
     """Load HF weights into core.model.Transformer on the resolved device.
 
     device=None / "auto" picks cuda -> mps -> cpu (LIGHTLLM_DEVICE overrides); dtype=None keeps float32.
+    Sharded checkpoints are supported: the model is built on the meta device and
+    each shard is loaded into it directly (strict), so only one shard is held
+    in host memory on top of the weights themselves.
     """
     import torch
     from huggingface_hub import hf_hub_download
@@ -316,13 +338,42 @@ def load_model(model_id: str, device: str = None, dtype: str = None):
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
-    model = Transformer(config)
-    state_dict = load_file(hf_hub_download(model_id, "model.safetensors"))
-    if config.tie_word_embeddings and "lm_head.weight" not in state_dict:
-        state_dict["lm_head.weight"] = state_dict["model.embed_tokens.weight"]
-    model.load_state_dict(state_dict, strict=True)
-    model = model.to(device=device, dtype=dtype).eval()
+
+    with torch.device("meta"):
+        model = Transformer(config)
+    expected = set(model.state_dict().keys())
+    loaded = set()
+    for shard in safetensors_files(model_id):
+        state = load_file(hf_hub_download(model_id, shard))
+        loaded |= set(state.keys())
+        model.load_state_dict(state, strict=False, assign=True)
+        del state
+    if config.tie_word_embeddings:
+        # Share one tensor again (assign may have given the checkpoint's copy its own storage).
+        model.lm_head.weight = model.model.embed_tokens.weight
+        loaded.add("lm_head.weight")
+    missing, unexpected = sorted(expected - loaded), sorted(loaded - expected)
+    if missing or unexpected:
+        raise RuntimeError(f"weight loading failed: missing={missing[:5]} unexpected={unexpected[:5]}")
+    model.model.init_rope_tables()                                     # buffers skipped by the meta init
+    model = model.to(device=device).to(dtype=dtype).eval()
     return model, tokenizer, config
+
+
+def eos_token_ids(model_id: str, tokenizer) -> list[int]:
+    """Every token that ends a generation: the tokenizer's EOS plus the generation config's
+    (Qwen3 stops on both  and <|im_end|>)."""
+    ids = {tokenizer.eos_token_id}
+    try:
+        from transformers import GenerationConfig
+        gen = GenerationConfig.from_pretrained(model_id)
+        for tok in (gen.eos_token_id if isinstance(gen.eos_token_id, (list, tuple)) else [gen.eos_token_id]):
+            if tok is not None:
+                ids.add(int(tok))
+    except Exception:
+        pass
+    ids.discard(None)
+    return sorted(ids)
 
 
 def main():
@@ -341,6 +392,10 @@ def main():
     parser.add_argument("--max-model-len", "--max-len", dest="max_model_len", type=int, default=2048,
                         help="upper bound on prompt + output tokens per request; also sizes the "
                              "KV cache pool (default: 2048)")
+    parser.add_argument("--max-kv-tokens", type=int, default=None,
+                        help="size the KV cache pool by a token budget instead of max-seqs * max-model-len")
+    parser.add_argument("--block-size", type=int, default=16,
+                        help="tokens per KV cache block (default: 16)")
     parser.add_argument("--batching-mode", choices=BATCHING_MODES, default="continuous",
                         help="continuous: requests join the running batch as slots free up; "
                              "static: a batch runs to completion before the next one is formed "
@@ -357,10 +412,14 @@ def main():
     param = next(model.parameters())
     print(f"model: {args.model_id} | device: {param.device} | dtype: {param.dtype}")
     print(f"batching: {args.batching_mode} | kv cache: {args.kv_cache_mode} | "
-          f"max model len: {args.max_model_len}")
+          f"max model len: {args.max_model_len} | block size: {args.block_size}")
     app = create_app(model, tokenizer, max_seqs=args.max_seqs, max_len=args.max_model_len,
-                     model_name=args.model_id, batching_mode=args.batching_mode,
-                     kv_cache_mode=args.kv_cache_mode)
+                      model_name=args.model_id, batching_mode=args.batching_mode,
+                      kv_cache_mode=args.kv_cache_mode, kv_tokens=args.max_kv_tokens,
+                      eos_id=eos_token_ids(args.model_id, tokenizer))
+    cache = app.state.service.engine.runner.cache
+    print(f"kv cache pool: {cache.num_blocks} blocks x {cache.block_size} tokens = "
+          f"{2 * cache.k_cache.numel() * cache.k_cache.element_size() / 2**30:.2f} GiB")
     uvicorn.run(app, host=args.host, port=args.port)
 
 
