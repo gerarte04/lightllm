@@ -8,9 +8,10 @@ import torch
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 
-from core.cache import Cache
+from core.cache import PagedKVCache
+from core.cache_manager import CacheManager
 from core.device import synchronize
-from core.model import Transformer
+from core.model import Transformer, PagedContext
 
 MODEL_ID = "Qwen/Qwen3-0.6B"
 
@@ -34,18 +35,41 @@ def load_our_model(config, device):
     return model.to(device=device, dtype=torch.float32).eval()
 
 
-def make_cache(config, batch_size: int, max_len: int, device, dtype=torch.float32) -> Cache:
-    """Allocate a KV cache sized for `config` (GQA: num_key_value_heads)."""
+def make_cache(config, batch_size: int, max_len: int, device,
+               dtype=torch.float32, block_size: int = 16) -> PagedKVCache:
+    """Allocate a paged KV cache sized for `batch_size` rows of up to `max_len`."""
     head_dim = getattr(config, "head_dim", None) or config.hidden_size // config.num_attention_heads
-    return Cache(
-        n_layers=config.num_hidden_layers,
-        batch_size=batch_size,
-        n_heads=config.num_key_value_heads,
-        max_len=max_len,
+    num_blocks = batch_size * ((max_len + block_size - 1) // block_size)
+    return PagedKVCache(
+        num_layers=config.num_hidden_layers,
+        num_blocks=num_blocks,
+        block_size=block_size,
+        num_kv_heads=config.num_key_value_heads,
         head_dim=head_dim,
-        device=device,
         dtype=dtype,
+        device=device,
     )
+
+
+def make_manager(cache: PagedKVCache, max_seqs: int = None) -> CacheManager:
+    return CacheManager(cache, max_seqs=max_seqs)
+
+
+def prefill_context(manager: CacheManager, seq_ids: list[int], lens: list[int], device) -> PagedContext:
+    """Allocate prompt blocks for each row and build a prefill PagedContext."""
+    for sid, n in zip(seq_ids, lens):
+        manager.append_tokens(sid, n)
+    return PagedContext(slot_mapping=manager.prefill_slot_mapping(seq_ids, lens, device))
+
+
+def decode_context(manager: CacheManager, seq_ids: list[int], n_new: int, device) -> PagedContext:
+    """Allocate `n_new` tokens per row and build a decode PagedContext."""
+    for sid in seq_ids:
+        manager.append_tokens(sid, n_new)
+    return PagedContext(
+        slot_mapping=manager.decode_slot_mapping(seq_ids, n_new, device),
+        block_tables=manager.block_tables(seq_ids, device),
+        seq_lens=manager.seq_lens(seq_ids, device))
 
 
 def sync(device):

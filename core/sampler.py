@@ -1,5 +1,4 @@
-"""Next-token sampling. Params may be scalar or per-row (B,) so a batch can mix
-requests with different settings. naive_generate uses one Sampler with scalars."""
+"""Next-token sampling. Params may be scalars or per-row (B,) lists/tensors."""
 
 from __future__ import annotations
 
@@ -41,8 +40,7 @@ class Sampler:
             history: torch.Tensor = None,
             pad_size: torch.Tensor = None,
     ) -> torch.Tensor:
-        """logits (B,V) -> sampled ids (B,1). history (B,L) + pad_size (B,) feed
-        repetition_penalty / no_repeat_ngram_size."""
+        """logits (B,V) -> ids (B,1); history (B,L) + pad_size (B,) feed the penalties."""
         B, V = logits.shape
         device = logits.device
         temp = self._broadcast(self.temperature, B, device, torch.float32)

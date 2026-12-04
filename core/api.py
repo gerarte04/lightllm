@@ -141,8 +141,7 @@ def _sse(payload: dict) -> str:
 
 
 def build_chat_prompt_ids(tokenizer, messages: list[dict]) -> list[int]:
-    """Chat-template prompt ids, falling back to plain concatenation if the
-    tokenizer has no chat template (e.g. base models)."""
+    """Chat-template prompt ids; plain concatenation if the tokenizer has no template."""
     try:
         out = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
         # transformers >= 5 returns a BatchEncoding; older versions a list of ids.
@@ -286,9 +285,7 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
 def load_model(model_id: str, device: str = None, dtype: str = None):
     """Load HF weights into core.model.Transformer on the resolved device.
 
-    device=None / "auto" picks the first available of cuda -> mps -> cpu
-    (LIGHTLLM_DEVICE overrides); an unavailable explicit device falls back
-    along the same chain. dtype=None keeps float32.
+    device=None / "auto" picks cuda -> mps -> cpu (LIGHTLLM_DEVICE overrides); dtype=None keeps float32.
     """
     import torch
     from huggingface_hub import hf_hub_download

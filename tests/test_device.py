@@ -136,7 +136,7 @@ def test_engine_falls_back_to_cpu_and_generates(availability):
     with pytest.warns(RuntimeWarning):
         engine = make_engine(model, max_seqs=2, max_len=32, device="cuda")
     assert engine.runner.device == torch.device("cpu")
-    assert engine.runner.cache.k.device == torch.device("cpu")
+    assert engine.runner.cache.k_cache.device == torch.device("cpu")
     assert next(engine.runner.model.parameters()).device == torch.device("cpu")
     seqs = engine.generate([[1, 5, 7], [3, 9]], max_tokens=4, temperature=0.0)
     assert all(len(s.output_ids) > 0 for s in seqs)
@@ -156,6 +156,6 @@ def test_engine_dtype_moves_model_and_cache(availability):
     engine = make_engine(model, max_seqs=2, max_len=32, device="cpu", dtype="float16")
     assert engine.runner.dtype == torch.float16
     assert next(engine.runner.model.parameters()).dtype == torch.float16
-    assert engine.runner.cache.k.dtype == torch.float16
+    assert engine.runner.cache.k_cache.dtype == torch.float16
     seqs = engine.generate([[1, 5, 7]], max_tokens=4, temperature=0.0)
     assert len(seqs[0].output_ids) > 0

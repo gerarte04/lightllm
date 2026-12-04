@@ -1,38 +1,64 @@
 import torch
 
-class Cache:
+
+class PagedKVCache:
+    """Physical KV storage in fixed-size blocks shared by all sequences.
+
+    Layout per layer: [num_blocks, block_size, num_kv_heads, head_dim]; a global
+    slot id is block_id * block_size + offset. Pure torch ops (cuda, mps, cpu).
+    """
+
     def __init__(
-            self,
-            n_layers: int,
-            batch_size: int,
-            n_heads: int,
-            max_len: int,
-            head_dim: int,
-            device: torch.device,
-            dtype: torch.dtype = torch.float32
+        self,
+        num_layers: int,
+        num_blocks: int,
+        block_size: int,
+        num_kv_heads: int,
+        head_dim: int,
+        dtype: torch.dtype = torch.float32,
+        device: torch.device | str = "cpu",
     ):
-        self.n_layers = n_layers
-        self.batch_size = batch_size
-        self.n_heads = n_heads
-        self.max_len = max_len
+        self.num_layers = num_layers
+        self.num_blocks = num_blocks
+        self.block_size = block_size
+        self.num_kv_heads = num_kv_heads
         self.head_dim = head_dim
-        self.device = device
         self.dtype = dtype
+        self.device = torch.device(device)
 
-        self.k = torch.zeros(n_layers, batch_size, n_heads, max_len, head_dim, device=device, dtype=dtype)
-        self.v = torch.zeros_like(self.k)
+        shape = (num_layers, num_blocks, block_size, num_kv_heads, head_dim)
+        self.k_cache = torch.zeros(shape, dtype=dtype, device=self.device)
+        self.v_cache = torch.zeros(shape, dtype=dtype, device=self.device)
 
-    def get(self, layer: int, start_pos: int, end_pos: int):
-        return self.k[layer, :, :, start_pos:end_pos, :], self.v[layer, :, :, start_pos:end_pos, :]
+    def write(
+        self,
+        layer_idx: int,
+        key: torch.Tensor,          # [num_tokens, num_kv_heads, head_dim]
+        value: torch.Tensor,        # [num_tokens, num_kv_heads, head_dim]
+        slot_mapping: torch.Tensor,  # [num_tokens] (int64)
+    ) -> None:
+        k_flat = self.k_cache[layer_idx].view(-1, self.num_kv_heads, self.head_dim)
+        v_flat = self.v_cache[layer_idx].view(-1, self.num_kv_heads, self.head_dim)
+        slots = slot_mapping.to(device=k_flat.device, dtype=torch.long)
+        k_flat[slots] = key.to(k_flat.dtype)
+        v_flat[slots] = value.to(v_flat.dtype)
 
-    def update(self, layer: int, k: torch.Tensor, v: torch.Tensor, start_pos: int):
-        T = k.size(2)
-        self.k[layer, :, :, start_pos:start_pos + T, :] = k
-        self.v[layer, :, :, start_pos:start_pos + T, :] = v
+    def gather(
+        self,
+        layer_idx: int,
+        block_tables: torch.Tensor,  # [B, max_blocks] physical block ids
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Dense K/V per row: [B, num_kv_heads, max_blocks*block_size, head_dim].
+        Slots past a row's real length hold garbage; the caller masks them."""
+        tables = block_tables.to(device=self.k_cache.device, dtype=torch.long)
+        k = self.k_cache[layer_idx][tables]   # [B, max_blocks, block_size, H, D]
+        v = self.v_cache[layer_idx][tables]
+        B, mb, bs, H, D = k.shape
+        k = k.reshape(B, mb * bs, H, D).permute(0, 2, 1, 3).contiguous()
+        v = v.reshape(B, mb * bs, H, D).permute(0, 2, 1, 3).contiguous()
+        return k, v
 
-    def subset(self, rows: torch.Tensor) -> "Cache":
-        new = Cache(self.n_layers, len(rows), self.n_heads, self.max_len,
-                    self.head_dim, self.device, self.dtype)
-        new.k = self.k[:, rows].clone()
-        new.v = self.v[:, rows].clone()
-        return new
+    def copy_block(self, src_block: int, dst_block: int) -> None:
+        """Copy content of the physical block on all layers (for CoW)."""
+        self.k_cache[:, dst_block].copy_(self.k_cache[:, src_block])
+        self.v_cache[:, dst_block].copy_(self.v_cache[:, src_block])

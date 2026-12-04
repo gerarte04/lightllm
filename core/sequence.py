@@ -26,7 +26,6 @@ class Sequence:
     top_p: float = 1.0
     repetition_penalty: float = 1.0
     no_repeat_ngram_size: int = 0
-    slot: int | None = None
     finish_reason: str | None = None
 
     @property

@@ -21,7 +21,7 @@ import torch
 from transformers import AutoConfig, AutoTokenizer
 
 from core.device import resolve_device
-from tests.helpers import MODEL_ID, load_our_model, make_cache, sync
+from tests.helpers import MODEL_ID, load_our_model, make_cache, make_manager, prefill_context, sync
 
 
 @torch.no_grad()
@@ -36,7 +36,7 @@ def timed_generate(model, config, input_ids, n_tokens, device, use_cache, sampli
     elapsed = time.perf_counter() - start
 
     new_tokens = output.size(1) - input_ids.size(1)
-    cache_bytes = 0 if cache is None else 2 * cache.k.numel() * cache.k.element_size()
+    cache_bytes = 0 if cache is None else 2 * cache.k_cache.numel() * cache.k_cache.element_size()
     return {
         "elapsed": elapsed,
         "tokens": new_tokens,
@@ -50,9 +50,12 @@ def timed_generate(model, config, input_ids, n_tokens, device, use_cache, sampli
 def timed_prefill(model, config, input_ids, device):
     """Cost of the first (prompt) forward pass, measured on a fresh cache."""
     cache = make_cache(config, input_ids.size(0), input_ids.size(1), device)
+    manager = make_manager(cache)
+    B, T = input_ids.shape
+    ctx = prefill_context(manager, list(range(B)), [T] * B, device)
     sync(device)
     start = time.perf_counter()
-    model(input_ids, cache=cache)
+    model(input_ids, cache=cache, ctx=ctx)
     sync(device)
     return time.perf_counter() - start
 

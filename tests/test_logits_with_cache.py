@@ -15,7 +15,7 @@ import pytest
 import torch
 from torch.nn import functional as F
 
-from tests.helpers import make_cache
+from tests.helpers import make_cache, make_manager, prefill_context, decode_context
 
 PROMPT = "The capital of France is Paris, and the capital of Germany is"
 GEN_TOKENS = 16
@@ -41,6 +41,8 @@ def cached_forward(model, config, input_ids, prefill, chunk_size, device):
     """Prefill `prefill` tokens, then consume the rest in chunks of `chunk_size`."""
     B, T = input_ids.shape
     cache = make_cache(config, B, T, device)
+    manager = make_manager(cache)
+    seq_ids = list(range(B))
 
     chunks = []
     pos = 0
@@ -48,7 +50,12 @@ def cached_forward(model, config, input_ids, prefill, chunk_size, device):
         size = prefill if pos == 0 else min(chunk_size, T - pos)
         size = min(size, T - pos)
         chunk = input_ids[:, pos:pos + size]
-        logits = model(chunk, cache=cache, start_pos=pos)
+        if pos == 0:
+            ctx = prefill_context(manager, seq_ids, [size] * B, device)
+            logits = model(chunk, cache=cache, ctx=ctx)
+        else:
+            ctx = decode_context(manager, seq_ids, size, device)
+            logits = model(chunk, cache=cache, ctx=ctx)
         chunks.append(logits)
         pos += size
 
@@ -82,7 +89,7 @@ def test_clean_forward_is_deterministic(env, input_ids, ref_logits):
 
 @pytest.mark.parametrize("chunk_size", [1, 4], ids=["chunk1", "chunk4"])
 def test_full_prefill_matches_clean(env, input_ids, ref_logits, chunk_size):
-    """Full prefill in one cached pass (start_pos=0, T tokens)."""
+    """Full prefill in one cached pass (T tokens)."""
     config, _, model, device = env
     cached, _ = cached_forward(model, config, input_ids,
                                prefill=input_ids.size(1), chunk_size=chunk_size, device=device)
@@ -99,7 +106,7 @@ def test_partial_prefill_matches_clean(env, input_ids, ref_logits, chunk_size):
     assert_logits_match(ref_logits, cached)
 
     # every layer must have written to the cache (layer_idx bug guard)
-    filled = cache.k.abs().sum(dim=(1, 2, 3, 4))
+    filled = cache.k_cache.abs().sum(dim=(1, 2, 3, 4))
     assert (filled > 0).all(), "some layers never wrote to the cache"
 
 

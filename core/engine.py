@@ -1,6 +1,5 @@
 import torch
 
-from core.cache_manager import CacheManager
 from core.model import Transformer
 from core.runner import ModelRunner
 from core.scheduler import Scheduler
@@ -69,13 +68,14 @@ def make_engine(
         eos_id: int = None,
         device: torch.device | str | None = None,
         dtype: torch.dtype | str | None = None,
-        pad_id: int = None
+        pad_id: int = None,
+        block_size: int = 16
         ) -> Engine:
-    """device=None keeps the model's device; "auto" (or an unavailable device)
-    resolves along the cuda -> mps -> cpu fallback chain (see core.device)."""
+    """device=None keeps the model's device; "auto" or an unavailable device falls back cuda -> mps -> cpu."""
     cfg = model.config
     if eos_id is None:
         eos_id = getattr(cfg, "eos_token_id", 2)
-    runner = ModelRunner(model, max_seqs, max_len=max_len, device=device, dtype=dtype, pad_id=pad_id)
-    scheduler = Scheduler(CacheManager(max_seqs), eos_id=eos_id, max_context=runner.max_len)
+    runner = ModelRunner(model, max_seqs, max_len=max_len, device=device, dtype=dtype,
+                         pad_id=pad_id, block_size=block_size)
+    scheduler = Scheduler(runner.cm, eos_id=eos_id, max_context=runner.max_len)
     return Engine(scheduler, runner)
