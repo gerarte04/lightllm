@@ -25,7 +25,7 @@ MODES = [("static", "contiguous"), ("continuous", "contiguous"), ("continuous", 
 STATS_KEYS = {
     "kv_cache_mode", "batching_mode", "active_requests", "waiting_requests", "used_tokens",
     "allocated_tokens_capacity", "used_kv_bytes", "allocated_kv_bytes", "kv_waste_ratio",
-    "peak_vram_bytes", "current_vram_bytes",
+    "peak_vram_bytes", "current_vram_bytes", "preemptions",
 }
 
 PROMPTS = [
@@ -230,6 +230,7 @@ def test_debug_memory_endpoint(env):
         assert stats["active_requests"] == stats["waiting_requests"] == 0
         assert stats["used_tokens"] == stats["allocated_tokens_capacity"] == 0
         assert stats["kv_waste_ratio"] == 0.0
+        assert stats["preemptions"] == 0
         if device.type == "cuda":
             assert stats["peak_vram_bytes"] >= stats["current_vram_bytes"] > 0
         elif device.type == "mps":                                   # torch reports no peak here

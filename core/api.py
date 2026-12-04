@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,8 @@ from core.engine import Engine, make_engine
 from core.scheduler import BATCHING_MODES
 from core.sequence import SAMPLING_FIELDS, SamplingParams, Sequence, SeqStatus
 
+logger = logging.getLogger("lightllm.api")
+
 # API defaults differ from SamplingParams only in temperature (1.0 vs greedy 0.0).
 API_DEFAULTS = SamplingParams(temperature=1.0)
 
@@ -29,11 +32,23 @@ class RequestState:
     done: bool = False       # final marker queued; the handler owns the release from here
 
 
+class StepFailure:
+    """Final item of a request queue when a failed engine step aborted that request."""
+
+    def __init__(self, message: str):
+        self.message = message
+
+
 OOM_STATUS = 503
 
 
 class InferenceService:
-    """Bridges the synchronous Engine and async HTTP handlers via per-request queues."""
+    """Bridges the synchronous Engine and async HTTP handlers via per-request queues.
+
+    A failed engine step does not kill the generation loop: the error is logged, every
+    request the engine held is answered with 503 and the loop keeps serving new ones.
+    `/health` reports the failure until a later step succeeds.
+    """
 
     def __init__(self, engine: Engine, tokenizer):
         self.engine = engine
@@ -43,6 +58,9 @@ class InferenceService:
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self.failed_steps = 0
+        self.last_error: dict | None = None
+        self._healthy = True
 
     async def start(self):
         self._loop = asyncio.get_running_loop()
@@ -62,9 +80,15 @@ class InferenceService:
             await self._wake.wait()
             self._wake.clear()
             while self.engine.has_unfinished():
-                batch = await self._loop.run_in_executor(self._executor, self.engine.step)
+                try:
+                    batch = await self._loop.run_in_executor(self._executor, self.engine.step)
+                except Exception as e:                     # noqa: BLE001 - the loop must survive any step error
+                    self._recover(e)
+                    break
                 if batch is None:
+                    await asyncio.sleep(0)                 # nothing to run: let new requests in
                     continue
+                self._healthy = True
                 for seq in batch.seqs:
                     st = self.active.get(seq.seq_id)
                     # A request finished early by a static batch stays in its rows; its
@@ -75,6 +99,32 @@ class InferenceService:
                     if seq.status is SeqStatus.FINISHED:
                         st.queue.put_nowait(None)
                         st.done = True
+
+    def _recover(self, error: Exception) -> None:
+        """A step failed: drop every request the engine holds and answer them with an error."""
+        self.engine.reset()
+        affected = 0
+        for st in self.active.values():
+            if st.done:
+                continue
+            st.queue.put_nowait(StepFailure(str(error)))
+            st.done = True
+            affected += 1
+        self.failed_steps += 1
+        self._healthy = False
+        self.last_error = {
+            "type": type(error).__name__,
+            "message": str(error),
+            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "affected_requests": affected,
+        }
+        logger.error("engine step failed: %s: %s (aborted %d request(s); the engine keeps serving)",
+                    type(error).__name__, error, affected, exc_info=error)
+
+    def health(self) -> dict:
+        """`status` is "error" (and GET /health answers 503) until a step succeeds again."""
+        return {"status": "ok" if self._healthy else "error",
+                "failed_steps": self.failed_steps, "last_error": self.last_error}
 
     def submit(self, prompt_ids, sampling: SamplingParams) -> RequestState:
         """Queue a request; raises MemoryError when it cannot fit in the KV cache."""
@@ -165,14 +215,15 @@ def build_chat_prompt_ids(tokenizer, messages: list[dict]) -> list[int]:
 def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
                model_name: str = "local-model", device=None, dtype=None,
                 batching_mode: str = "continuous", kv_cache_mode: str = "paged",
-                kv_tokens: int = None, eos_id=None) -> FastAPI:
+                kv_tokens: int = None, eos_id=None, preempt: bool = True) -> FastAPI:
+    """`preempt` (continuous batching only, on by default here): see core.engine.make_engine."""
     if eos_id is None:
         eos_id = tokenizer.eos_token_id
     engine = make_engine(model, max_seqs=max_seqs, max_len=max_len,
                          eos_id=eos_id, pad_id=tokenizer.pad_token_id,
                          device=device, dtype=dtype,
                          batching_mode=batching_mode, kv_cache_mode=kv_cache_mode,
-                         kv_tokens=kv_tokens)
+                         kv_tokens=kv_tokens, preempt=preempt)
     service = InferenceService(engine, tokenizer)
 
     @asynccontextmanager
@@ -191,7 +242,9 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
 
     @app.get("/health")
     async def health():
-        return {"status": "ok"}
+        """200 while the engine serves; 503 with the last error after a failed step."""
+        report = service.health()
+        return JSONResponse(report, status_code=200 if report["status"] == "ok" else OOM_STATUS)
 
     @app.get("/v1/models")
     async def list_models():
@@ -209,17 +262,43 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
         except MemoryError as e:
             raise HTTPException(status_code=OOM_STATUS, detail=str(e))
 
+    def service_error(failure: StepFailure) -> HTTPException:
+        return HTTPException(status_code=OOM_STATUS, detail=failure.message)
+
     async def collect(st: RequestState) -> list[int]:
         ids = []
         try:
             while True:
                 item = await st.queue.get()
+                if isinstance(item, StepFailure):
+                    raise service_error(item)
                 if item is None:
                     break
                 ids.append(item)
         finally:
             service.release(st.seq.seq_id)
         return ids
+
+    async def first_item(st: RequestState):
+        """First queue item of a stream. Until it arrives the response can still be replaced
+        by a plain 503, so a failure before the first token is reported as an HTTP error."""
+        item = await st.queue.get()
+        if isinstance(item, StepFailure):
+            service.release(st.seq.seq_id)
+            raise service_error(item)
+        return item
+
+    async def tokens(st: RequestState, first):
+        """Queue items of a stream from `first` on; a failed step mid-stream ends it with
+        an SSE `error` event (the response headers are already sent by then)."""
+        item = first
+        while item is not None:
+            if isinstance(item, StepFailure):
+                yield _sse({"error": {"message": item.message, "type": "engine_error",
+                                     "code": OOM_STATUS}})
+                return
+            yield item
+            item = await st.queue.get()
 
     @app.post("/v1/completions")
     async def completions(req: CompletionRequest):
@@ -240,13 +319,15 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
                              "finish_reason": st.seq.finish_reason}],
                 "usage": usage(prompt_ids, st.seq)})
 
+        first = await first_item(st)                     # a failure here is still a plain 503
+
         async def gen():
             ts = TextStream(tokenizer)
             base = {"id": rid, "object": "text_completion", "created": created, "model": model_name}
             try:
-                while True:
-                    item = await st.queue.get()
-                    if item is None:
+                async for item in tokens(st, first):
+                    if isinstance(item, str):            # the engine failed mid-stream
+                        yield item
                         break
                     delta = ts.push(item)
                     if delta:
@@ -279,15 +360,17 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
                              "finish_reason": st.seq.finish_reason}],
                 "usage": usage(prompt_ids, st.seq)})
 
+        first = await first_item(st)                     # a failure here is still a plain 503
+
         async def gen():
             ts = TextStream(tokenizer)
             base = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": model_name}
             try:
                 yield _sse({**base, "choices": [{"index": 0, "delta": {"role": "assistant"},
                                                 "finish_reason": None}]})
-                while True:
-                    item = await st.queue.get()
-                    if item is None:
+                async for item in tokens(st, first):
+                    if isinstance(item, str):            # the engine failed mid-stream
+                        yield item
                         break
                     delta = ts.push(item)
                     if delta:
@@ -378,6 +461,7 @@ def eos_token_ids(model_id: str, tokenizer) -> list[int]:
 
 def main():
     import argparse
+    import logging
     import uvicorn
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -404,9 +488,15 @@ def main():
                         help="paged: blocks are allocated as a sequence grows; contiguous: its "
                              "maximum length is reserved up front in one run of blocks "
                              "(default: paged)")
+    parser.add_argument("--no-preempt", action="store_true",
+                        help="continuous batching: do not evict running requests when the KV "
+                             "pool runs out of blocks; the affected requests get a 503 instead "
+                             "(default: the newest requests are preempted and re-prefilled)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     model, tokenizer, _ = load_model(args.model_id, args.device, args.dtype)
     param = next(model.parameters())
@@ -416,7 +506,8 @@ def main():
     app = create_app(model, tokenizer, max_seqs=args.max_seqs, max_len=args.max_model_len,
                       model_name=args.model_id, batching_mode=args.batching_mode,
                       kv_cache_mode=args.kv_cache_mode, kv_tokens=args.max_kv_tokens,
-                      eos_id=eos_token_ids(args.model_id, tokenizer))
+                      eos_id=eos_token_ids(args.model_id, tokenizer),
+                      preempt=not args.no_preempt)
     cache = app.state.service.engine.runner.cache
     print(f"kv cache pool: {cache.num_blocks} blocks x {cache.block_size} tokens = "
           f"{2 * cache.k_cache.numel() * cache.k_cache.element_size() / 2**30:.2f} GiB")

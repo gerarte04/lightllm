@@ -48,10 +48,12 @@ class ModelRunner:
         return self._decode(batch.seqs)
 
     def _prefill(self, seqs: list[Sequence]) -> list[int]:
-        input_ids, pad_size = pad_rows([s.prompt_ids for s in seqs], self.pad_id, self.device)  # (B,T)
+        # A preempted sequence replays its prompt and the output generated so far.
+        rows = [s.prefill_ids for s in seqs]
+        input_ids, pad_size = pad_rows(rows, self.pad_id, self.device)  # (B,T)
         # prompt blocks were reserved by Scheduler -> CacheManager.allocate
         with span("block_table"):
-            ctx = self.cm.prefill_context([s.seq_id for s in seqs], [len(s.prompt_ids) for s in seqs], self.device)
+            ctx = self.cm.prefill_context([s.seq_id for s in seqs], [len(r) for r in rows], self.device)
         # Only the last position is sampled: skip the LM head for the other T-1 positions.
         logits = self.model(input_ids, cache=self.cache, pad_size=pad_size, ctx=ctx, logits_to_keep=1)
         return self._sample(seqs, logits[:, -1, :], history=(input_ids, pad_size))

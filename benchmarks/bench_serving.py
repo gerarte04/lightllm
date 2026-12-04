@@ -34,7 +34,6 @@ from benchmarks.common import CONFIGS, save_json, utc_now
 REQUIRED_FLAGS = [                 # (flag, value) pairs; every flag must exist in the installed vLLM
     ("--percentile-metrics", "ttft,tpot,itl,e2el"),
     ("--metric-percentiles", "50,95,99"),
-    ("--goodput", "ttft:500,tpot:50"),
     ("--dataset", "random"),
     ("--random-input-len", "256"),
     ("--random-output-len", "256"),
@@ -44,6 +43,8 @@ REQUIRED_FLAGS = [                 # (flag, value) pairs; every flag must exist 
     ("--endpoint", "/v1/completions"),
 ]
 REQUIRED_SWITCHES = ["--save-result", "--save-detailed", "--ignore-eos"]
+FLAG_ALIASES = {"--dataset": "--dataset-name"}   # renamed in newer vLLM releases (same meaning)
+GOODPUT = ("--goodput", ["ttft:500", "tpot:50"])  # nargs="+": one "KEY:VALUE" per argument, no comma form
 SLO = {"ttft_ms": 500, "tpot_ms": 50}
 HELP_CACHE: dict[str, str] = {}
 
@@ -51,7 +52,11 @@ HELP_CACHE: dict[str, str] = {}
 def vllm_bench_help() -> str:
     if "help" not in HELP_CACHE:
         proc = subprocess.run(["vllm", "bench", "serve", "--help"], capture_output=True, text=True)
-        HELP_CACHE["help"] = proc.stdout + proc.stderr
+        text = proc.stdout + proc.stderr
+        if "--num-prompts" not in text:      # newer releases print only a group summary; the flags are in --help=all
+            proc = subprocess.run(["vllm", "bench", "serve", "--help=all"], capture_output=True, text=True)
+            text += proc.stdout + proc.stderr
+        HELP_CACHE["help"] = text
     return HELP_CACHE["help"]
 
 
@@ -71,15 +76,16 @@ def pick_backend() -> str:
 
 def build_command(args, rate: float) -> list[str]:
     flags = supported_flags()
-    missing = [f for f, _ in REQUIRED_FLAGS if f not in flags]
+    missing = [f for f, _ in REQUIRED_FLAGS + [GOODPUT] if f not in flags and FLAG_ALIASES.get(f) not in flags]
     missing += [f for f in REQUIRED_SWITCHES if f not in flags]
     if missing:
         raise SystemExit(f"this vLLM release lacks required `vllm bench serve` flags: {missing}")
     cmd = ["vllm", "bench", "serve", "--model", args.model, "--tokenizer", args.tokenizer or args.model,
            "--request-rate", f"{rate:g}", "--num-prompts", str(args.num_prompts),
            "--seed", str(args.seed)]
-    for flag, value in REQUIRED_FLAGS:
-        cmd += [flag, value]
+    for flag, value in [*REQUIRED_FLAGS, GOODPUT]:
+        cmd += [FLAG_ALIASES.get(flag, flag) if flag not in flags else flag]
+        cmd += value if isinstance(value, list) else [value]
     cmd += REQUIRED_SWITCHES
     optional = {
         "--num-warmups": str(args.num_warmups),
@@ -140,6 +146,10 @@ def run_point(args, rate: float, log_path: Path) -> tuple[dict | None, str]:
             return None, "no_result_file"
         shutil.move(str(candidates[-1]), str(target))
     result = json.loads(target.read_text())
+    if "goodput ttft_tpot" not in result and result.get("request_goodput") is not None:
+        # newer vLLM reports request_goodput in req/s; the report needs the share of completed requests
+        result["goodput ttft_tpot"] = (result["request_goodput"] / result["request_throughput"]
+                                       if result.get("request_throughput") else None)
     result["bench_elapsed_s"] = elapsed
     save_json(target, result)
     return result, "ok"

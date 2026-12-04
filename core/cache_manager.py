@@ -26,24 +26,36 @@ class CacheManager:
         return self.allocator.num_free
 
     def _prompt_blocks(self, seq: Sequence) -> int:
-        """Blocks for the prompt plus one decode token."""
-        return (len(seq.prompt_ids) + 1 + self.block_size - 1) // self.block_size
+        """Blocks for the prefill plus one decode token."""
+        return (len(seq.prefill_ids) + 1 + self.block_size - 1) // self.block_size
 
     def fits(self, seq: Sequence) -> bool:
         """The request fits in the cache even when nothing else is running."""
         return self._prompt_blocks(seq) <= self.cache.num_blocks
 
-    def can_allocate(self, seq: Sequence) -> bool:
-        """Room for the prompt plus at least one decode token."""
-        return self.num_free_blocks >= self._prompt_blocks(seq)
+    def fits_entire(self, seq: Sequence, max_context: int) -> bool:
+        """The whole request (prompt + max_tokens, capped by the context limit) fits in the pool alone."""
+        return -(-min(seq.num_tokens + seq.sampling.max_tokens, max_context) // self.block_size) <= self.cache.num_blocks
+
+    def can_allocate(self, seq: Sequence, reserve: int = 0) -> bool:
+        """Room for the prefill plus at least one decode token, beside the `reserve` kept blocks."""
+        return self.num_free_blocks - reserve >= self._prompt_blocks(seq)
 
     def allocate(self, seq: Sequence) -> None:
-        self.append_tokens(seq.seq_id, len(seq.prompt_ids))
+        self.append_tokens(seq.seq_id, len(seq.prefill_ids))
+
+    def needs_new_block(self, seq_id: int, num_new_tokens: int = 1) -> bool:
+        """Whether the next `num_new_tokens` tokens reach beyond the sequence's allocated blocks."""
+        blocks = len(self.seq_block_tables.get(seq_id, ()))
+        return -(-(self.seq_lengths.get(seq_id, 0) + num_new_tokens) // self.block_size) > blocks
 
     def append_tokens(self, seq_id: int, num_new_tokens: int) -> None:
-        """Reserve the sequence's next `num_new_tokens` tokens."""
+        """Reserve the sequence's next `num_new_tokens` tokens (all or nothing)."""
         blocks = self.seq_block_tables.setdefault(seq_id, [])
         cur_len = self.seq_lengths.get(seq_id, 0)
+        new_blocks = -(-(cur_len + num_new_tokens) // self.block_size) - len(blocks)
+        if new_blocks > self.allocator.num_free:
+            raise MemoryError("KV Cache OOM: no free blocks available for allocation.")
         for pos in range(cur_len, cur_len + num_new_tokens):
             if pos % self.block_size == 0:      # first token of a new block
                 blocks.append(self.allocator.allocate())
@@ -127,7 +139,7 @@ class ContiguousCacheManager(CacheManager):
     def fits(self, seq: Sequence) -> bool:
         return self._blocks_for(seq) <= self.cache.num_blocks
 
-    def can_allocate(self, seq: Sequence) -> bool:
+    def can_allocate(self, seq: Sequence, reserve: int = 0) -> bool:
         return self.allocator.can_allocate(self._blocks_for(seq))
 
     def allocate(self, seq: Sequence) -> None:

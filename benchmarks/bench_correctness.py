@@ -265,9 +265,11 @@ def main(argv=None) -> int:
     ref_path = Path(args.out) / "correctness_reference.json"
     if not (args.reuse_reference and ref_path.exists()):
         cmd = [sys.executable, __file__, "--phase", "reference", "--model", args.model,
-               "--dtype", args.dtype, "--device", args.device, "--block-size", str(args.block_size),
+               "--dtype", args.dtype, "--block-size", str(args.block_size),
                "--max-tokens", str(args.max_tokens), "--num-prompts", str(args.num_prompts),
                "--seed", str(args.seed), "--out", args.out]
+        if args.device is not None:                     # omitted = the reference resolves the default device
+            cmd += ["--device", args.device]
         subprocess.run(cmd, check=True)
     result = run_engine(args)
     print(f"exact match {result['exact_match_pct']:.1f}%  token-level match "

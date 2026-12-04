@@ -1,9 +1,9 @@
 transformers
-python=3.14
-pytorch
 safetensors
+torch
 pytest
 fastapi
 uvicorn
 httpx
 matplotlib
+vllm

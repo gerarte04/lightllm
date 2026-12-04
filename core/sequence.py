@@ -38,10 +38,16 @@ class Sequence:
     output_ids: list[int] = field(default_factory=list)
     status: SeqStatus = SeqStatus.WAITING
     finish_reason: str | None = None
+    resumed: bool = False       # preempted: the next prefill replays the prompt and the output so far
 
     @property
     def num_tokens(self) -> int:
         return len(self.prompt_ids) + len(self.output_ids)
+
+    @property
+    def prefill_ids(self) -> list[int]:
+        """Token ids of the sequence's next prefill."""
+        return self.prompt_ids + self.output_ids if self.resumed else self.prompt_ids
 
     @property
     def last_token(self) -> int:

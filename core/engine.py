@@ -48,6 +48,11 @@ class Engine:
                 self.scheduler.update(batch, next_tokens)
             return batch
 
+    def reset(self) -> None:
+        """Abandon every request (after a step failed); the engine can then serve new ones."""
+        with self._lock:
+            self.scheduler.reset()
+
     def generate(self, prompts, **sampling) -> list[Sequence]:
         seqs = [self.add_request(p, **sampling) for p in prompts]
         while self.has_unfinished():
@@ -74,6 +79,7 @@ class Engine:
             "batching_mode": self.batching_mode,
             "active_requests": active,
             "waiting_requests": waiting,
+            "preemptions": self.scheduler.preemptions,
             "used_tokens": used,
             "allocated_tokens_capacity": capacity,
             "used_kv_bytes": used * bytes_per_token,
@@ -96,12 +102,17 @@ def make_engine(
         batching_mode: str = "continuous",
         kv_cache_mode: str = "paged",
         kv_tokens: int = None,
+        preempt: bool = False,
         ) -> Engine:
     """device=None keeps the model's device; "auto" or an unavailable device falls back cuda -> mps -> cpu.
 
     batching_mode: "continuous" | "static"; kv_cache_mode: "paged" | "contiguous";
     kv_tokens: optional KV pool budget in tokens (default: max_seqs * max_len);
-    eos_id: one token id or a collection of them.
+    eos_id: one token id or a collection of them;
+        preempt: continuous batching only; off by default so that an exhausted paged KV pool
+        still raises MemoryError (the benchmarks measure that point). When on, the newest
+        running sequences are evicted and re-queued instead, and a request whose full length
+        cannot fit in the pool alone is rejected (MemoryError) when it is submitted.
     """
     if batching_mode not in BATCHING_MODES:
         raise ValueError(f"unknown batching mode {batching_mode!r}; expected one of {BATCHING_MODES}")
@@ -110,5 +121,6 @@ def make_engine(
                          pad_id=pad_id, block_size=block_size, kv_cache_mode=kv_cache_mode,
                          kv_tokens=kv_tokens)
     scheduler_cls = StaticScheduler if batching_mode == "static" else Scheduler
-    scheduler = scheduler_cls(runner.cm, eos_id=eos_id, max_context=runner.max_len, max_seqs=max_seqs)
+    scheduler = scheduler_cls(runner.cm, eos_id=eos_id, max_context=runner.max_len, max_seqs=max_seqs,
+                              preempt=preempt and batching_mode == "continuous")
     return Engine(scheduler, runner)
