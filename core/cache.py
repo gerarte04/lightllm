@@ -42,6 +42,11 @@ class PagedKVCache:
         self.k_cache = torch.zeros(shape, dtype=dtype, device=self.device)
         self.v_cache = torch.zeros(shape, dtype=dtype, device=self.device)
 
+    @property
+    def bytes_per_token(self) -> int:
+        """K + V bytes held by one token across all layers."""
+        return 2 * self.num_layers * self.num_kv_heads * self.head_dim * self.dtype.itemsize
+
     def write(
         self,
         layer_idx: int,

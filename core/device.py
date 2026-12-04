@@ -65,6 +65,19 @@ def resolve_dtype(dtype: str | torch.dtype | None,
     return dtype
 
 
+def vram_stats(device: torch.device | str) -> tuple[int | None, int | None]:
+    """(peak, current) bytes torch has allocated on `device`.
+
+    cuda reports both; mps only the current value; cpu tracks nothing (None, None).
+    """
+    kind = torch.device(device).type
+    if kind == "cuda" and torch.cuda.is_available():
+        return torch.cuda.max_memory_allocated(device), torch.cuda.memory_allocated(device)
+    if kind == "mps" and torch.backends.mps.is_available():
+        return None, torch.mps.current_allocated_memory()
+    return None, None
+
+
 def synchronize(device: torch.device | str) -> None:
     device = torch.device(device)
     if device.type == "cuda":

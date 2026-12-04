@@ -1,22 +1,28 @@
 import torch
 
 from core.cache import PagedKVCache
-from core.cache_manager import CacheManager
+from core.cache_manager import KV_CACHE_MODES, CacheManager, ContiguousCacheManager
 from core.device import resolve_device, resolve_dtype
 from core.model import Transformer, get_head_dim
 from core.sampler import Sampler
-from core.sequence import Batch, BatchPhase, Sequence, pad_rows
+from core.sequence import Batch, BatchPhase, Sequence, SeqStatus, pad_rows
 
 
 class ModelRunner:
     """Prefill: left-padded prompts, real K/V scattered into paged slots.
     Decode: (B,1) last tokens, K/V written then gathered via block tables.
 
+    kv_cache_mode: "paged" allocates blocks as a sequence grows, "contiguous"
+    reserves its maximum length up front (see ContiguousCacheManager).
     device=None keeps the model's device; "auto" picks cuda -> mps -> cpu.
     """
 
     def __init__(self, model: Transformer, max_seqs: int, max_len: int = None,
-                 device=None, dtype=None, pad_id: int = None, block_size: int = 16):
+                 device=None, dtype=None, pad_id: int = None, block_size: int = 16,
+                 kv_cache_mode: str = "paged"):
+        if kv_cache_mode not in KV_CACHE_MODES:
+            raise ValueError(f"unknown kv cache mode {kv_cache_mode!r}; expected one of {KV_CACHE_MODES}")
+        self.kv_cache_mode = kv_cache_mode
         self.device = resolve_device(device) if device is not None else next(model.parameters()).device
         self.dtype = resolve_dtype(dtype, self.device) if dtype is not None else next(model.parameters()).dtype
         self.model = model.to(device=self.device, dtype=self.dtype).eval()
@@ -28,7 +34,8 @@ class ModelRunner:
         num_blocks = max_seqs * ((self.max_len + block_size - 1) // block_size)
         self.cache = PagedKVCache(cfg.num_hidden_layers, num_blocks, block_size,
                                   cfg.num_key_value_heads, get_head_dim(cfg), self.dtype, self.device)
-        self.cm = CacheManager(self.cache)
+        self.cm = (ContiguousCacheManager(self.cache, self.max_len) if kv_cache_mode == "contiguous"
+                   else CacheManager(self.cache))
 
     @torch.no_grad()
     def run(self, batch: Batch) -> list[int]:
@@ -46,8 +53,12 @@ class ModelRunner:
     def _decode(self, seqs: list[Sequence]) -> list[int]:
         input_ids = torch.tensor([s.last_token for s in seqs], device=self.device)[:, None]    # (B,1)
         seq_ids = [s.seq_id for s in seqs]
-        for sid in seq_ids:                       # reserve the slot for the new token
-            self.cm.append_tokens(sid, 1)
+        # Reserve the slot for the new token. A finished row kept by a static batch stays
+        # frozen instead: its last token is re-fed into its own last slot, so the row costs
+        # compute (the static-batching waste) but grows neither its cache nor its output.
+        for seq in seqs:
+            if seq.status is not SeqStatus.FINISHED:
+                self.cm.append_tokens(seq.seq_id, 1)
         ctx = self.cm.decode_context(seq_ids, 1, self.device)
         logits = self.model(input_ids, cache=self.cache, ctx=ctx)                             # (B,1,V)
         history = None

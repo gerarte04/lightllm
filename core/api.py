@@ -12,8 +12,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from core.cache_manager import KV_CACHE_MODES
 from core.device import resolve_device, resolve_dtype
 from core.engine import Engine, make_engine
+from core.scheduler import BATCHING_MODES
 from core.sequence import SAMPLING_FIELDS, SamplingParams, Sequence, SeqStatus
 
 # API defaults differ from SamplingParams only in temperature (1.0 vs greedy 0.0).
@@ -24,6 +26,10 @@ API_DEFAULTS = SamplingParams(temperature=1.0)
 class RequestState:
     seq: Sequence
     queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+    done: bool = False       # final marker queued; the handler owns the release from here
+
+
+OOM_STATUS = 503
 
 
 class InferenceService:
@@ -61,18 +67,23 @@ class InferenceService:
                     continue
                 for seq in batch.seqs:
                     st = self.active.get(seq.seq_id)
-                    if st is None:
+                    # A request finished early by a static batch stays in its rows; its
+                    # stream is closed once and later rows produce nothing for it.
+                    if st is None or st.done:
                         continue
                     st.queue.put_nowait(seq.output_ids[-1])
                     if seq.status is SeqStatus.FINISHED:
                         st.queue.put_nowait(None)
+                        st.done = True
 
     def submit(self, prompt_ids, sampling: SamplingParams) -> RequestState:
+        """Queue a request; raises MemoryError when it cannot fit in the KV cache."""
         seq = self.engine.add_request(prompt_ids, **vars(sampling))
         st = RequestState(seq=seq)
         self.active[seq.seq_id] = st
         if seq.status is SeqStatus.FINISHED:
             st.queue.put_nowait(None)
+            st.done = True
         else:
             self._wake.set()
         return st
@@ -151,10 +162,12 @@ def build_chat_prompt_ids(tokenizer, messages: list[dict]) -> list[int]:
 
 
 def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
-               model_name: str = "local-model", device=None, dtype=None) -> FastAPI:
+               model_name: str = "local-model", device=None, dtype=None,
+                batching_mode: str = "continuous", kv_cache_mode: str = "paged") -> FastAPI:
     engine = make_engine(model, max_seqs=max_seqs, max_len=max_len,
                          eos_id=tokenizer.eos_token_id, pad_id=tokenizer.pad_token_id,
-                         device=device, dtype=dtype)
+                         device=device, dtype=dtype,
+                         batching_mode=batching_mode, kv_cache_mode=kv_cache_mode)
     service = InferenceService(engine, tokenizer)
 
     @asynccontextmanager
@@ -180,6 +193,17 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
         return {"object": "list",
                 "data": [{"id": model_name, "object": "model", "owned_by": "local"}]}
 
+    @app.get("/debug/memory")
+    def debug_memory():
+        """KV-cache accounting of the live requests; see core.engine.Engine.get_memory_stats."""
+        return engine.get_memory_stats()
+
+    def submit(prompt_ids, sampling: SamplingParams) -> RequestState:
+        try:
+            return service.submit(prompt_ids, sampling)
+        except MemoryError as e:
+            raise HTTPException(status_code=OOM_STATUS, detail=str(e))
+
     async def collect(st: RequestState) -> list[int]:
         ids = []
         try:
@@ -198,7 +222,7 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
         prompt_ids = tokenizer(prompt).input_ids
         if not prompt_ids:
             raise HTTPException(status_code=400, detail="prompt is empty")
-        st = service.submit(prompt_ids, _sampling_params(req))
+        st = submit(prompt_ids, _sampling_params(req))
         rid = f"cmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
 
@@ -237,7 +261,7 @@ def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
             raise HTTPException(status_code=400, detail="messages is empty")
         prompt_ids = build_chat_prompt_ids(
             tokenizer, [{"role": m.role, "content": m.content} for m in req.messages])
-        st = service.submit(prompt_ids, _sampling_params(req))
+        st = submit(prompt_ids, _sampling_params(req))
         rid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
 
@@ -314,7 +338,17 @@ def main():
                         choices=["float32", "float16", "bfloat16"],
                         help="model precision (default: float32)")
     parser.add_argument("--max-seqs", type=int, default=8)
-    parser.add_argument("--max-len", type=int, default=2048)
+    parser.add_argument("--max-model-len", "--max-len", dest="max_model_len", type=int, default=2048,
+                        help="upper bound on prompt + output tokens per request; also sizes the "
+                             "KV cache pool (default: 2048)")
+    parser.add_argument("--batching-mode", choices=BATCHING_MODES, default="continuous",
+                        help="continuous: requests join the running batch as slots free up; "
+                             "static: a batch runs to completion before the next one is formed "
+                             "(default: continuous)")
+    parser.add_argument("--kv-cache-mode", choices=KV_CACHE_MODES, default="paged",
+                        help="paged: blocks are allocated as a sequence grows; contiguous: its "
+                             "maximum length is reserved up front in one run of blocks "
+                             "(default: paged)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
@@ -322,8 +356,11 @@ def main():
     model, tokenizer, _ = load_model(args.model_id, args.device, args.dtype)
     param = next(model.parameters())
     print(f"model: {args.model_id} | device: {param.device} | dtype: {param.dtype}")
-    app = create_app(model, tokenizer, max_seqs=args.max_seqs, max_len=args.max_len,
-                     model_name=args.model_id)
+    print(f"batching: {args.batching_mode} | kv cache: {args.kv_cache_mode} | "
+          f"max model len: {args.max_model_len}")
+    app = create_app(model, tokenizer, max_seqs=args.max_seqs, max_len=args.max_model_len,
+                     model_name=args.model_id, batching_mode=args.batching_mode,
+                     kv_cache_mode=args.kv_cache_mode)
     uvicorn.run(app, host=args.host, port=args.port)
 
 

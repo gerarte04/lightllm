@@ -1,18 +1,30 @@
+import threading
+
 import torch
 
+from core.device import vram_stats
 from core.model import Transformer
 from core.runner import ModelRunner
-from core.scheduler import Scheduler
+from core.scheduler import BATCHING_MODES, Scheduler, StaticScheduler
 from core.sequence import Batch, SamplingParams, Sequence
 
 
 class Engine:
-    """Continuous-batching generation loop: schedule -> run -> update."""
+    """Generation loop: schedule -> run -> update, with continuous or static batching.
+
+    `step` and `get_memory_stats` share a lock so the statistics never observe a
+    half-finished step when the API server reads them from another thread.
+    """
 
     def __init__(self, scheduler: Scheduler, runner: ModelRunner):
         self.scheduler = scheduler
         self.runner = runner
         self._next_id = 0
+        self._lock = threading.Lock()
+
+    @property
+    def batching_mode(self) -> str:
+        return self.scheduler.batching_mode
 
     def add_request(self, prompt_ids, **sampling) -> Sequence:
         seq = Sequence(seq_id=self._next_id, prompt_ids=list(prompt_ids),
@@ -25,18 +37,48 @@ class Engine:
         return self.scheduler.has_unfinished()
 
     def step(self) -> Batch | None:
-        batch = self.scheduler.schedule()
-        if not batch.seqs:
-            return None
-        next_tokens = self.runner.run(batch)
-        self.scheduler.update(batch, next_tokens)
-        return batch
+        with self._lock:
+            batch = self.scheduler.schedule()
+            if not batch.seqs:
+                return None
+            next_tokens = self.runner.run(batch)
+            self.scheduler.update(batch, next_tokens)
+            return batch
 
     def generate(self, prompts, **sampling) -> list[Sequence]:
         seqs = [self.add_request(p, **sampling) for p in prompts]
         while self.has_unfinished():
             self.step()
         return seqs
+
+    def get_memory_stats(self) -> dict:
+        """KV-cache accounting for the live requests (served by GET /debug/memory).
+
+        `*_tokens` count tokens; `*_kv_bytes` multiply them by the K+V bytes of one
+        token. VRAM figures come from torch on cuda (peak + current) and mps
+        (current only); they are None where the backend reports nothing.
+        """
+        with self._lock:
+            cm = self.runner.cm
+            used = cm.used_tokens()
+            capacity = cm.allocated_tokens_capacity()
+            active = len(self.scheduler.running)
+            waiting = len(self.scheduler.waiting)
+        peak_vram, current_vram = vram_stats(self.runner.device)
+        bytes_per_token = self.runner.cache.bytes_per_token
+        return {
+            "kv_cache_mode": self.runner.kv_cache_mode,
+            "batching_mode": self.batching_mode,
+            "active_requests": active,
+            "waiting_requests": waiting,
+            "used_tokens": used,
+            "allocated_tokens_capacity": capacity,
+            "used_kv_bytes": used * bytes_per_token,
+            "allocated_kv_bytes": capacity * bytes_per_token,
+            "kv_waste_ratio": (capacity - used) / capacity if capacity else 0.0,
+            "peak_vram_bytes": peak_vram,
+            "current_vram_bytes": current_vram,
+        }
 
 
 def make_engine(
@@ -47,11 +89,19 @@ def make_engine(
         device: torch.device | str | None = None,
         dtype: torch.dtype | str | None = None,
         pad_id: int = None,
-        block_size: int = 16
+        block_size: int = 16,
+        batching_mode: str = "continuous",
+        kv_cache_mode: str = "paged",
         ) -> Engine:
-    """device=None keeps the model's device; "auto" or an unavailable device falls back cuda -> mps -> cpu."""
+    """device=None keeps the model's device; "auto" or an unavailable device falls back cuda -> mps -> cpu.
+
+    batching_mode: "continuous" | "static"; kv_cache_mode: "paged" | "contiguous".
+    """
+    if batching_mode not in BATCHING_MODES:
+        raise ValueError(f"unknown batching mode {batching_mode!r}; expected one of {BATCHING_MODES}")
     eos_id = getattr(model.config, "eos_token_id", 2) if eos_id is None else eos_id
     runner = ModelRunner(model, max_seqs, max_len=max_len, device=device, dtype=dtype,
-                         pad_id=pad_id, block_size=block_size)
-    scheduler = Scheduler(runner.cm, eos_id=eos_id, max_context=runner.max_len, max_seqs=max_seqs)
+                         pad_id=pad_id, block_size=block_size, kv_cache_mode=kv_cache_mode)
+    scheduler_cls = StaticScheduler if batching_mode == "static" else Scheduler
+    scheduler = scheduler_cls(runner.cm, eos_id=eos_id, max_context=runner.max_len, max_seqs=max_seqs)
     return Engine(scheduler, runner)
