@@ -55,7 +55,10 @@ ALL_SPANS = CPU_ONLY_SPANS + [s for c in CATEGORIES.values() for s in c["spans"]
 
 
 def build_engine(model, batch_size: int, seq_len: int, steps: int, args):
-    engine = make_engine(model, max_seqs=batch_size, max_len=seq_len + steps + 2, eos_id=[-1],
+    # The requests must outlive every measured step (warm-up + timed + profiled): once they
+    # reach max_tokens, Engine.step schedules nothing and the measurement would divide one
+    # real step by the full count.
+    engine = make_engine(model, max_seqs=batch_size, max_len=seq_len + steps + 16, eos_id=[-1],
                          block_size=args.block_size, batching_mode="continuous", kv_cache_mode="paged",
                          kv_tokens=args.kv_tokens or None)
     rng = set_seed(args.seed)
@@ -67,11 +70,20 @@ def build_engine(model, batch_size: int, seq_len: int, steps: int, args):
     return engine
 
 
+def measured_step(engine) -> "Batch":
+    """One decode step that must have run; an empty step means the batch ended early."""
+    batch = engine.step()
+    if batch is None or not batch.seqs:
+        raise RuntimeError("no request was scheduled during a measured step: "
+                           "the batch reached max_tokens before the measurement ended")
+    return batch
+
+
 def timed_steps(engine, n: int, device) -> float:
     sync(device)
     started = time.perf_counter()
     for _ in range(n):
-        engine.step()
+        measured_step(engine)
     sync(device)
     return (time.perf_counter() - started) / n * 1000.0          # ms per step
 
@@ -84,7 +96,7 @@ def profile_steps(engine, n: int, device) -> dict:
     activities = [ProfilerActivity.CPU] + ([ProfilerActivity.CUDA] if use_cuda else [])
     with profile(activities=activities, record_shapes=False, with_stack=False) as prof:
         for _ in range(n):
-            engine.step()
+            measured_step(engine)
 
     label_set = set(ALL_SPANS)
     gpu_busy = 0.0                       # microseconds
@@ -168,7 +180,8 @@ def profile_steps(engine, n: int, device) -> dict:
 
 
 def profile_batch(model, batch_size: int, args) -> dict:
-    engine = build_engine(model, batch_size, args.seq_len, args.warmup + args.steps, args)
+    # + prefill's token and a margin, so the requests also cover the profiled steps
+    engine = build_engine(model, batch_size, args.seq_len, args.warmup + 2 * args.steps + 4, args)
     device = engine.runner.device
     for _ in range(args.warmup):
         engine.step()
