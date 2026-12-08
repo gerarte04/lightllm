@@ -12,6 +12,11 @@ Per concurrency point: used / allocated KV-cache memory (MB), KV-cache waste
 %, peak VRAM (torch.cuda.max_memory_allocated) and output tok/s. Both cache
 modes get a pool of exactly the same size (--kv-tokens).
 
+A mode's grid stops at the first concurrency that the pool could not serve in
+full, whatever way the mode reacts to it: a request that cannot be admitted
+waits (kv_pool_exhausted), a paged sequence out of blocks raises (kv_cache_oom),
+or the step runs out of VRAM (torch_cuda_oom).
+
 Usage (normally through scripts/run_all_benchmarks.sh):
     python benchmarks/bench_memory.py --model Qwen/Qwen3-8B --dtype bfloat16 --kv-tokens 36864
 """
@@ -149,24 +154,33 @@ def run_mode(model, name: str, args, workload: list[Request], vocab: int) -> dic
                              eos_id=[-1], block_size=args.block_size,
                              kv_tokens=args.kv_tokens or None, **engine_kwargs(name))
         pool_tokens = engine.runner.cache.num_blocks * engine.runner.cache.block_size
+        limit_reason = None
         try:
             point = run_point(engine, concurrency, workload, args.max_tokens)
             print(f"[memory:{name}] concurrency={concurrency}: {point['output_tok_s']:.0f} tok/s, "
                   f"waste {point['kv_waste_pct_mean']:.1f}%, peak active {point['peak_active_requests']}, "
                   f"peak VRAM {point['peak_vram_mb']} MB", flush=True)
+            if not point["fully_resident"] and concurrency <= len(workload):
+                # Fewer than `concurrency` requests were ever active together although more were
+                # waiting: the pool could not hold them (admission is limited by the cache alone).
+                # The mode does not raise here, its requests just wait, so this is the same limit
+                # an OOM marks for the others and the grid stops at it. (A concurrency above the
+                # number of requests in the workload cannot show this: all of them fit or not.)
+                limit_reason = "kv_pool_exhausted"
         except MemoryError as e:
             point = {"concurrency": concurrency, "oom": True, "oom_reason": f"kv_cache_oom: {e}"}
-            stop_reason = f"kv_cache_oom_at_{concurrency}"
+            limit_reason = "kv_cache_oom"
             print(f"[memory:{name}] concurrency={concurrency}: KV cache OOM ({e})", flush=True)
         except torch.cuda.OutOfMemoryError as e:
             point = {"concurrency": concurrency, "oom": True, "oom_reason": f"torch_cuda_oom: {e}"}
-            stop_reason = f"torch_cuda_oom_at_{concurrency}"
+            limit_reason = "torch_cuda_oom"
             print(f"[memory:{name}] concurrency={concurrency}: CUDA OOM ({e})", flush=True)
         point["pool_tokens"] = pool_tokens
         point["pool_mb"] = mb(pool_tokens * engine.runner.cache.bytes_per_token)
         points.append(point)
         free_engine(engine)
-        if point["oom"]:
+        if limit_reason:
+            stop_reason = f"{limit_reason}_at_{concurrency}"
             break
     ok = [p for p in points if not p["oom"]]
     resident = [p["concurrency"] for p in ok if p["fully_resident"]]
@@ -174,8 +188,10 @@ def run_mode(model, name: str, args, workload: list[Request], vocab: int) -> dic
         "config": name, "label": CONFIG_LABELS[name], **engine_kwargs(name),
         "kv_pool_tokens": args.kv_tokens or "max_seqs*max_len",
         "points": points, "stop_reason": stop_reason,
-        "max_concurrency_before_oom": ok[-1]["concurrency"] if ok else 0,
-        "oom_reached": bool(points and points[-1]["oom"]),
+        # Why and where the grid stopped: the first concurrency whose requests did not all fit
+        # (kv_pool_exhausted | kv_cache_oom | torch_cuda_oom); None when the whole grid was served.
+        "limit_reason": limit_reason, "limit_concurrency": points[-1]["concurrency"] if limit_reason else None,
+        "max_resident_requests": max((p["peak_active_requests"] for p in ok), default=0),
         "max_fully_resident_concurrency": max(resident) if resident else 0,
         "peak_output_tok_s": max((p["output_tok_s"] for p in ok), default=None),
     }

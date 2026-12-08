@@ -21,6 +21,10 @@ MB = 10 ** 6
 SLO = {"ttft_ms": 500, "tpot_ms": 50}
 GOODPUT_TARGET = 0.9          # "max goodput RPS" = highest rate with >= 90 % of requests inside both SLOs
 STAGES = ["static_contiguous", "cb_contiguous", "cb_paged"]
+LIMIT_LABELS = {   # why a mode's concurrency grid stopped (bench_memory.py: limit_reason)
+    "kv_pool_exhausted": "KV pool exhausted, requests kept waiting",
+    "kv_cache_oom": "KV cache OOM",
+    "torch_cuda_oom": "CUDA OOM, out of VRAM"}
 SYSTEMS = [*STAGES, "vllm"]
 SHORT = {"static_contiguous": "Static+Contig", "cb_contiguous": "CB+Contig",
          "cb_paged": "CB+Paged", "vllm": "vLLM"}
@@ -229,17 +233,19 @@ def memory_tables(data: dict) -> str:
             continue
         m = modes[name]
         resident = m["max_fully_resident_concurrency"]
-        rows.append([CONFIG_LABELS[name],
-                     f"{m['max_concurrency_before_oom']}"
-                     + ("" if m["oom_reached"] else " (no OOM)"),
-                     resident if resident else "< grid start",
+        stopped = (f"{m['limit_concurrency']} ({LIMIT_LABELS[m['limit_reason']]})" if m["limit_reason"]
+                   else "not stopped (whole grid served)")
+        rows.append([CONFIG_LABELS[name], m["max_resident_requests"],
+                     resident if resident else "< grid start", stopped,
                      fmt(m.get("peak_output_tok_s"), 0)])
     text = (f"**Ablation study** - one KV pool of {modes[next(iter(modes))]['points'][0].get('pool_tokens', 'n/a')} "
             f"tokens for every mode; closed loop, {w['requests_per_point']} requests per concurrency, "
             f"input {w['input_len'][0]}-{w['input_len'][1]} tokens, `max_tokens={w['max_tokens']}`, "
-            f"actual generation {w['real_len'][0]}-{w['real_len'][1]} tokens.\n\n")
-    text += table(["Configuration", "Max concurrency before OOM", "Max fully resident concurrency",
-                   "Peak output (tok/s)"], rows)
+            f"actual generation {w['real_len'][0]}-{w['real_len'][1]} tokens. A mode's grid stops at the "
+            f"first concurrency it could not serve in full; \"resident\" means every request of the "
+            f"concurrency point was active at once.\n\n")
+    text += table(["Configuration", "Max requests active at once", "Max fully resident concurrency",
+                   "Grid stopped at (reason)", "Peak output (tok/s)"], rows)
     rows = []
     for name in ("cb_contiguous", "cb_paged", "static_contiguous"):
         if name not in modes:
@@ -368,29 +374,41 @@ def plot_ablation(serving: dict, mem, path: Path) -> bool:
     if not stages:
         return False
     thr = [(serving[s]["summary"]["peak_output_tok_s"] if s in serving else None) for s in stages]
-    conc = []
+    resident, limits = [], []
     for s in stages:
         if mem and s in mem["modes"]:
             m = mem["modes"][s]
-            conc.append(m["max_concurrency_before_oom"] if m["oom_reached"] else None)
+            resident.append(m["max_resident_requests"])
+            limits.append((m["limit_reason"], m["limit_concurrency"]))
         else:
-            conc.append(None)
+            resident.append(None)
+            limits.append((None, None))
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
     x = np.arange(len(stages))
-    for ax, values, color, ylabel, title in (
-            (axes[0], thr, "#0072B2", "Peak output throughput (tok/s)", "Peak output throughput"),
-            (axes[1], conc, "#D55E00", "Max concurrency before OOM", "Max concurrency before OOM")):
+
+    def resident_label(v, s):
+        if v is None:
+            return None
+        reason, at = limits[stages.index(s)]
+        short = {"kv_pool_exhausted": "pool exhausted", "kv_cache_oom": "KV cache OOM",
+                 "torch_cuda_oom": "CUDA OOM"}
+        return f"{v:.0f}\n({short[reason]} at {at})" if reason else f"{v:.0f}\n(whole grid served)"
+
+    for ax, values, color, ylabel, title, label in (
+            (axes[0], thr, "#0072B2", "Peak output throughput (tok/s)", "Peak output throughput", None),
+            (axes[1], resident, "#D55E00", "Requests active at once", "Max requests active at once",
+             resident_label)):
         shown = [v if v is not None else 0 for v in values]
         bars = ax.bar(x, shown, color=color, width=0.6)
-        for bar, v in zip(bars, values):
-            if v is None:
-                ax.text(bar.get_x() + bar.get_width() / 2, 0.02 * (max(shown) or 1), "no OOM\nin grid",
-                        ha="center", va="bottom", fontsize=8, color="grey")
-            else:
-                ax.text(bar.get_x() + bar.get_width() / 2, v, f"{v:.0f}", ha="center", va="bottom", fontsize=9)
+        for bar, v, s in zip(bars, values, stages):
+            text = label(v, s) if label else (f"{v:.0f}" if v is not None else None)
+            if text is not None:
+                ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height(), text, ha="center", va="bottom",
+                        fontsize=8)
         ax.set_xticks(x, [SHORT[s] for s in stages])
         style_axes(ax, "Engine stage", ylabel)
         ax.set_title(title)
+        ax.margins(y=0.15)             # room for the labels above the bars
         if any(v is None for v in values):
             ax.set_ylim(bottom=0)
     fig.tight_layout()
