@@ -1,0 +1,663 @@
+{
+  "model": "Qwen/Qwen3-8B",
+  "dtype": "torch.bfloat16",
+  "device": "cuda",
+  "config": "cb_paged",
+  "block_size": 16,
+  "max_tokens": 128,
+  "num_prompts": 30,
+  "eos_ids": [
+    151643,
+    151645
+  ],
+  "seed": 0,
+  "date": "2026-12-08T12:34:11Z",
+  "reference": {
+    "framework": "transformers==5.25.1",
+    "dtype": "torch.bfloat16",
+    "attn_implementation": "sdpa"
+  },
+  "batching": "all 30 prompts decoded together (continuous batching)",
+  "exact_match_pct": 33.333333333333336,
+  "mean_token_level_match_pct": 58.307291666666664,
+  "mean_common_prefix_tokens": 74.63333333333334,
+  "exact_matches": 10,
+  "max_abs_logit_diff": 0.5,
+  "mean_abs_logit_diff": 0.043808042692641415,
+  "first_token_agreement_pct": 100.0,
+  "logits": [
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.03864439204335213,
+      "argmax_match": true,
+      "top1_ref": 262,
+      "top1_ours": 262
+    },
+    {
+      "max_abs_diff": 0.1875,
+      "mean_abs_diff": 0.03153024986386299,
+      "argmax_match": true,
+      "top1_ref": 7281,
+      "top1_ours": 7281
+    },
+    {
+      "max_abs_diff": 0.1875,
+      "mean_abs_diff": 0.026821071282029152,
+      "argmax_match": true,
+      "top1_ref": 5209,
+      "top1_ours": 5209
+    },
+    {
+      "max_abs_diff": 0.40625,
+      "mean_abs_diff": 0.0698726549744606,
+      "argmax_match": true,
+      "top1_ref": 576,
+      "top1_ours": 576
+    },
+    {
+      "max_abs_diff": 0.21875,
+      "mean_abs_diff": 0.04250468313694,
+      "argmax_match": true,
+      "top1_ref": 134075,
+      "top1_ours": 134075
+    },
+    {
+      "max_abs_diff": 0.265625,
+      "mean_abs_diff": 0.06062650308012962,
+      "argmax_match": true,
+      "top1_ref": 8908,
+      "top1_ours": 8908
+    },
+    {
+      "max_abs_diff": 0.1875,
+      "mean_abs_diff": 0.030001336708664894,
+      "argmax_match": true,
+      "top1_ref": 12741,
+      "top1_ours": 12741
+    },
+    {
+      "max_abs_diff": 0.203125,
+      "mean_abs_diff": 0.05086268484592438,
+      "argmax_match": true,
+      "top1_ref": 320,
+      "top1_ours": 320
+    },
+    {
+      "max_abs_diff": 0.3125,
+      "mean_abs_diff": 0.052205465734004974,
+      "argmax_match": true,
+      "top1_ref": 262,
+      "top1_ours": 262
+    },
+    {
+      "max_abs_diff": 0.28125,
+      "mean_abs_diff": 0.05437425896525383,
+      "argmax_match": true,
+      "top1_ref": 4858,
+      "top1_ours": 4858
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.03297713026404381,
+      "argmax_match": true,
+      "top1_ref": 315,
+      "top1_ours": 315
+    },
+    {
+      "max_abs_diff": 0.5,
+      "mean_abs_diff": 0.05551193282008171,
+      "argmax_match": true,
+      "top1_ref": 55914,
+      "top1_ours": 55914
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.07537202537059784,
+      "argmax_match": true,
+      "top1_ref": 2014,
+      "top1_ours": 2014
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.05245319381356239,
+      "argmax_match": true,
+      "top1_ref": 17375,
+      "top1_ours": 17375
+    },
+    {
+      "max_abs_diff": 0.21875,
+      "mean_abs_diff": 0.029996374621987343,
+      "argmax_match": true,
+      "top1_ref": 576,
+      "top1_ours": 576
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.0537799671292305,
+      "argmax_match": true,
+      "top1_ref": 68967,
+      "top1_ours": 68967
+    },
+    {
+      "max_abs_diff": 0.203125,
+      "mean_abs_diff": 0.027334250509738922,
+      "argmax_match": true,
+      "top1_ref": 3984,
+      "top1_ours": 3984
+    },
+    {
+      "max_abs_diff": 0.375,
+      "mean_abs_diff": 0.05474632978439331,
+      "argmax_match": true,
+      "top1_ref": 481,
+      "top1_ours": 481
+    },
+    {
+      "max_abs_diff": 0.1875,
+      "mean_abs_diff": 0.030709367245435715,
+      "argmax_match": true,
+      "top1_ref": 2014,
+      "top1_ours": 2014
+    },
+    {
+      "max_abs_diff": 0.3125,
+      "mean_abs_diff": 0.055366434156894684,
+      "argmax_match": true,
+      "top1_ref": 4710,
+      "top1_ours": 4710
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.06091223657131195,
+      "argmax_match": true,
+      "top1_ref": 8408,
+      "top1_ours": 8408
+    },
+    {
+      "max_abs_diff": 0.234375,
+      "mean_abs_diff": 0.04717916622757912,
+      "argmax_match": true,
+      "top1_ref": 13874,
+      "top1_ours": 13874
+    },
+    {
+      "max_abs_diff": 0.1875,
+      "mean_abs_diff": 0.028158357366919518,
+      "argmax_match": true,
+      "top1_ref": 576,
+      "top1_ours": 576
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.04469320550560951,
+      "argmax_match": true,
+      "top1_ref": 576,
+      "top1_ours": 576
+    },
+    {
+      "max_abs_diff": 0.125,
+      "mean_abs_diff": 0.019828258082270622,
+      "argmax_match": true,
+      "top1_ref": 7281,
+      "top1_ours": 7281
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.0438789539039135,
+      "argmax_match": true,
+      "top1_ref": 3070,
+      "top1_ours": 3070
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.030423644930124283,
+      "argmax_match": true,
+      "top1_ref": 7281,
+      "top1_ours": 7281
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.044224195182323456,
+      "argmax_match": true,
+      "top1_ref": 4710,
+      "top1_ours": 4710
+    },
+    {
+      "max_abs_diff": 0.203125,
+      "mean_abs_diff": 0.03622205927968025,
+      "argmax_match": true,
+      "top1_ref": 7405,
+      "top1_ours": 7405
+    },
+    {
+      "max_abs_diff": 0.25,
+      "mean_abs_diff": 0.03303089737892151,
+      "argmax_match": true,
+      "top1_ref": 576,
+      "top1_ours": 576
+    }
+  ],
+  "rows": [
+    {
+      "index": 0,
+      "prompt": "def quicksort(arr):\n    \"\"\"Sort a list of integers in ascending order using the quicksort algorithm. \"\"\"\n    if len(arr)",
+      "prompt_tokens": 124,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": "    \"\"\"Sort a list of integers in ascending order using the quicksort algorithm. \"\"\"\n    stack = []\n    # Push the initial range to the stack\n    stack.append((0, len(arr) - 1))\n    # While the stack ",
+      "our_text": "    \"\"\"Sort a list of integers in ascending order using the quicksort algorithm. \"\"\"\n    stack = []\n    # Push the initial range to the stack\n    stack.append((0, len(arr) - 1))\n    # While the stack "
+    },
+    {
+      "index": 1,
+      "prompt": "Explain how the Transmission Control Protocol (TCP) establishes a connection, manages reliable delivery, and handles con",
+      "prompt_tokens": 53,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 2,
+      "first_divergence": 2,
+      "token_match_ratio": 0.015625,
+      "finish_reason": "length",
+      "ref_text": " Also, explain the difference between slow start and congestion avoidance. Make sure to mention the role of the window size and the congestion window in the process. Use the terms: sequence number, ac",
+      "our_text": " Also, include the role of the sliding window and how it relates to flow control. Make sure to mention the role of the FIN and ACK flags in the termination process. Use the following structure: 1. Con"
+    },
+    {
+      "index": 2,
+      "prompt": "The capital of France is Paris. The capital of Germany is Berlin. The capital of Italy is Rome. The capital of Spain is ",
+      "prompt_tokens": 246,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 46,
+      "first_divergence": 46,
+      "token_match_ratio": 0.359375,
+      "finish_reason": "length",
+      "ref_text": " Please make sure that the countries are not in the same region as the previous ones. The previous countries are in Europe, Asia, and Africa. So the next countries should be in the Americas, Oceania, ",
+      "our_text": " Please make sure that the countries are not in the same region as the previous ones. The previous countries are in Europe, Asia, and Africa. So the next countries should be in the Americas, Oceania, "
+    },
+    {
+      "index": 3,
+      "prompt": "Q: A train leaves station A at 60 km/h. Two hours later a second train leaves the same station at 90 km/h on the same tr",
+      "prompt_tokens": 71,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 14,
+      "first_divergence": 14,
+      "token_match_ratio": 0.109375,
+      "finish_reason": "length",
+      "ref_text": " The first train has a 2-hour head start, so it travels 60 km/h * 2 h = 120 km before the second train starts. The second train is faster, so it will catch up. The relative speed between the two train",
+      "our_text": " The first train has a 2-hour head start, so it travels for 2 hours before the second train starts. In that time, it covers a distance of 60 km/h * 2 h = 120 km. Now, the second train starts moving at"
+    },
+    {
+      "index": 4,
+      "prompt": "Переведи на английский язык и объясни смысл пословицы: «Семь раз отмерь, один раз отрежь». Затем приведи три английские ",
+      "prompt_tokens": 71,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 117,
+      "first_divergence": 117,
+      "token_match_ratio": 0.9140625,
+      "finish_reason": "length",
+      "ref_text": " Также составь предложение, в котором можно использовать одну из этих идиом. \n\nСначала переведи на английский язык и объясни смысл пословицы: «Семь раз отмерь, один раз отрежь».\n\nOkay, I need to trans",
+      "our_text": " Также составь предложение, в котором можно использовать одну из этих идиом. \n\nСначала переведи на английский язык и объясни смысл пословицы: «Семь раз отмерь, один раз отрежь».\n\nOkay, I need to trans"
+    },
+    {
+      "index": 5,
+      "prompt": "以下の日本語の文章を要約してください：「人工知能の発展により、多くの産業で働き方が変化しつつある。しかし、技術だけではなく、それを使う人間の倫理観や教育も同様に重要である。」要約の後に、この文章に対するあなたの意見を二百字程度で書いてくださ",
+      "prompt_tokens": 76,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": " 要約は100字以内でお願いします。\n要約：人工知能の発展により産業の働き方が変化し、技術と人間の倫理・教育が重要である。\n\n意見：人工知能の進化は産業に大きな変化をもたらしているが、技術の進歩だけではなく、人間の倫理観や教育の充実が不可欠である。AIは単なるツールであり、その使い方次第で社会に良い影響を与えるか、逆に悪影響を及ぼすかが分かれる",
+      "our_text": " 要約は100字以内でお願いします。\n要約：人工知能の発展により産業の働き方が変化し、技術と人間の倫理・教育が重要である。\n\n意見：人工知能の進化は産業に大きな変化をもたらしているが、技術の進歩だけではなく、人間の倫理観や教育の充実が不可欠である。AIは単なるツールであり、その使い方次第で社会に良い影響を与えるか、逆に悪影響を及ぼすかが分かれる"
+    },
+    {
+      "index": 6,
+      "prompt": "Ein kurzer Essay über den Klimawandel: Beschreibe die wichtigsten Ursachen, die beobachteten Folgen für Mitteleuropa, un",
+      "prompt_tokens": 93,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": " Der Essay soll ca. 300 Wörter umfassen.\n**Der Klimawandel: Ursachen, Folgen und politische Maßnahmen**\n\nDer Klimawandel ist ein globales Phänomen, das durch die Erhöhung der Treibhausgase in der Atmo",
+      "our_text": " Der Essay soll ca. 300 Wörter umfassen.\n**Der Klimawandel: Ursachen, Folgen und politische Maßnahmen**\n\nDer Klimawandel ist ein globales Phänomen, das durch die Erhöhung der Treibhausgase in der Atmo"
+    },
+    {
+      "index": 7,
+      "prompt": "Un essai court sur l'intelligence artificielle : expliquez ce qu'est un grand modèle de langage, comment il est entraîné",
+      "prompt_tokens": 81,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": " (200 mots)\n**Un grand modèle de langage (LLM)** est un système d'intelligence artificielle entraîné sur des corpus de textes massifs pour prédire des mots ou des phrases en fonction du contexte. Il u",
+      "our_text": " (200 mots)\n**Un grand modèle de langage (LLM)** est un système d'intelligence artificielle entraîné sur des corpus de textes massifs pour prédire des mots ou des phrases en fonction du contexte. Il u"
+    },
+    {
+      "index": 8,
+      "prompt": "Write a Python class `LRUCache` with `get(key)` and `put(key, value)` methods that both run in O(1) time. Use an ordered",
+      "prompt_tokens": 79,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 41,
+      "first_divergence": 41,
+      "token_match_ratio": 0.3203125,
+      "finish_reason": "length",
+      "ref_text": "    def __init__(self, capacity: int):\n        self.capacity = capacity\n        self.cache = collections.OrderedDict()\n\n    def get(self, key: int) -> int:\n        if key not in self.cache:\n          ",
+      "our_text": "    def __init__(self, capacity: int):\n        self.capacity = capacity\n        self.cache = collections.OrderedDict()\n\n    def get(self, key: int) -> int:\n        if key in self.cache:\n            # "
+    },
+    {
+      "index": 9,
+      "prompt": "SELECT the names of the five customers who spent the most money in the last twelve months, together with the total amoun",
+      "prompt_tokens": 89,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": "SELECT\n  c.name,\n  SUM(oi.quantity * oi.price) AS total_spent,\n  COUNT(DISTINCT o.order_id) AS num_orders\nFROM\n  customers c\nJOIN\n  orders o ON c.customer_id = o.customer_id\nJOIN\n  order_items oi ON o",
+      "our_text": "SELECT\n  c.name,\n  SUM(oi.quantity * oi.price) AS total_spent,\n  COUNT(DISTINCT o.order_id) AS num_orders\nFROM\n  customers c\nJOIN\n  orders o ON c.customer_id = o.customer_id\nJOIN\n  order_items oi ON o"
+    },
+    {
+      "index": 10,
+      "prompt": "In this article we review the design of paged attention and how virtual-memory paging ideas were applied to the key-valu",
+      "prompt_tokens": 92,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 117,
+      "first_divergence": 117,
+      "token_match_ratio": 0.9140625,
+      "finish_reason": "length",
+      "ref_text": " of the high memory footprint of the attention mechanism. We then describe the design of paged attention, which allows for efficient memory management by dividing the KV cache into pages of fixed size",
+      "our_text": " of the high memory footprint of the attention mechanism. We then describe the design of paged attention, which allows for efficient memory management by dividing the KV cache into pages of fixed size"
+    },
+    {
+      "index": 11,
+      "prompt": "Write a bash script that backs up a directory to a remote server over rsync, rotates the last seven daily snapshots usin",
+      "prompt_tokens": 72,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 65,
+      "first_divergence": 65,
+      "token_match_ratio": 0.5078125,
+      "finish_reason": "length",
+      "ref_text": "trap 'echo \"Error on line $LINENO\" >&2; exit 1' ERR\n\n# Configuration\nREMOTE_USER=\"your_remote_user\"\nREMOTE_HOST=\"your_remote_host\"\nREMOTE_DIR=\"/path/to/remote/backup/directory\"\nLOCAL_DIR=\"/path/to/loc",
+      "our_text": "trap 'echo \"Error on line $LINENO\" >&2; exit 1' ERR\n\n# Configuration\nREMOTE_USER=\"your_remote_user\"\nREMOTE_HOST=\"your_remote_host\"\nREMOTE_DIR=\"/path/to/remote/backup/directory\"\nLOCAL_DIR=\"/path/to/loc"
+    },
+    {
+      "index": 12,
+      "prompt": "Prove that the square root of two is irrational. Structure the proof as a contradiction argument, state every assumption",
+      "prompt_tokens": 54,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": " To prove that √2 is irrational, we will use a proof by contradiction. \n\n**Assumptions:**\n1. √2 is rational. \n2. A rational number can be expressed as a fraction a/b, where a and b are integers with n",
+      "our_text": " To prove that √2 is irrational, we will use a proof by contradiction. \n\n**Assumptions:**\n1. √2 is rational. \n2. A rational number can be expressed as a fraction a/b, where a and b are integers with n"
+    },
+    {
+      "index": 13,
+      "prompt": "A patient presents with a three-day history of fever, dry cough, and shortness of breath. Blood oxygen saturation is 91 ",
+      "prompt_tokens": 82,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 13,
+      "first_divergence": 13,
+      "token_match_ratio": 0.1015625,
+      "finish_reason": "length",
+      "ref_text": " Finally, write a short paragraph on the importance of clinical reasoning in the context of this case.\nDifferential Diagnosis:\n1. Viral Pneumonia (e.g., Influenza, SARS-CoV-2)\n2. Bacterial Pneumonia (",
+      "our_text": " Finally, write a short paragraph on the importance of clinical reasoning in medical practice, and a short paragraph on the importance of communication in medical practice. (1000 words)\nTo answer this"
+    },
+    {
+      "index": 14,
+      "prompt": "Once upon a time, in a small coastal town where the lighthouse had not worked for thirty years, a young engineer named M",
+      "prompt_tokens": 57,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 45,
+      "first_divergence": 45,
+      "token_match_ratio": 0.3515625,
+      "finish_reason": "length",
+      "ref_text": " The mayor had written, \"We need your help to fix the lighthouse.\" Mara was not surprised. She had been expecting to be asked to fix the lighthouse. What she was not expecting was the mayor's next sen",
+      "our_text": " The mayor had written, \"We need your help to fix the lighthouse.\" Mara was not surprised. She had been expecting to be asked to fix the lighthouse. What she was not expecting was the mayor's next sen"
+    },
+    {
+      "index": 15,
+      "prompt": "Compare and contrast continuous batching with static batching in LLM serving. Address latency, throughput, memory utilis",
+      "prompt_tokens": 62,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 118,
+      "first_divergence": 118,
+      "token_match_ratio": 0.921875,
+      "finish_reason": "length",
+      "ref_text": " Continuous batching and static batching are two approaches used in large language model (LLM) serving to manage the execution of inference requests efficiently. Each has its own trade-offs in terms o",
+      "our_text": " Continuous batching and static batching are two approaches used in large language model (LLM) serving to manage the execution of inference requests efficiently. Each has its own trade-offs in terms o"
+    },
+    {
+      "index": 16,
+      "prompt": "Escribe un cuento breve en español sobre una biblioteca en la que los libros cambian de contenido dependiendo de quién l",
+      "prompt_tokens": 72,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 5,
+      "first_divergence": 5,
+      "token_match_ratio": 0.0390625,
+      "finish_reason": "length",
+      "ref_text": " El cuento debe tener entre 300 y 500 palabras. Además, incluye un personaje secundario que sea un bibliotecario anciano que le explica el secreto. El cuento debe tener un final feliz. El cuento debe ",
+      "our_text": " El cuento debe tener al menos 300 palabras. Además, el cuento debe incluir al menos un personaje secundario, un personaje que lea un libro diferente al protagonista, y un personaje que lea un libro q"
+    },
+    {
+      "index": 17,
+      "prompt": "Convert the following paragraph into a bullet-point checklist for a code reviewer. Paragraph: Before merging, make sure ",
+      "prompt_tokens": 84,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 89,
+      "first_divergence": 89,
+      "token_match_ratio": 0.6953125,
+      "finish_reason": "length",
+      "ref_text": " - [ ] All public functions have docstrings. - [ ] Unit tests cover error paths and not only the happy path. - [ ] No secrets or credentials appear in the code or commit history. - [ ] Logging does no",
+      "our_text": " - [ ] All public functions have docstrings. - [ ] Unit tests cover error paths and not only the happy path. - [ ] No secrets or credentials appear in the code or commit history. - [ ] Logging does no"
+    },
+    {
+      "index": 18,
+      "prompt": "Given the function f(x) = x^3 - 6x^2 + 9x + 1, find its critical points, determine on which intervals it is increasing a",
+      "prompt_tokens": 64,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": " To find the critical points of the function f(x) = x^3 - 6x^2 + 9x + 1, we need to find the derivative of the function and set it equal to zero.\n\nFirst, let's find the first derivative of f(x):\n\nf'(x",
+      "our_text": " To find the critical points of the function f(x) = x^3 - 6x^2 + 9x + 1, we need to find the derivative of the function and set it equal to zero.\n\nFirst, let's find the first derivative of f(x):\n\nf'(x"
+    },
+    {
+      "index": 19,
+      "prompt": "Draft a polite but firm email to a colleague who has repeatedly missed agreed deadlines on a shared project. Acknowledge",
+      "prompt_tokens": 64,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": " \n\nSubject: Follow-Up on Project Timeline and Next Steps\n\nDear [Colleague's Name],\n\nI hope this message finds you well. I wanted to check in regarding our shared project and the recent delays in meeti",
+      "our_text": " \n\nSubject: Follow-Up on Project Timeline and Next Steps\n\nDear [Colleague's Name],\n\nI hope this message finds you well. I wanted to check in regarding our shared project and the recent delays in meeti"
+    },
+    {
+      "index": 20,
+      "prompt": "Träumen Sie davon, eine Sprache zu lernen? Hier sind zehn bewährte Strategien, die von Polyglotten empfohlen werden. Erk",
+      "prompt_tokens": 98,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": " Die Strategien sollten in einer Reihenfolge abgehandelt werden, die dem Lernprozess folgt. Die Antwort sollte in deutscher Sprache sein und in einem leserfreundlichen Format mit Absätzen und Überschr",
+      "our_text": " Die Strategien sollten in einer Reihenfolge abgehandelt werden, die dem Lernprozess folgt. Die Antwort sollte in deutscher Sprache sein und in einem leserfreundlichen Format mit Absätzen und Überschr"
+    },
+    {
+      "index": 21,
+      "prompt": "Implement an in-order binary tree traversal without recursion. Then extend it to a Morris traversal that uses O(1) extra",
+      "prompt_tokens": 91,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 45,
+      "first_divergence": 45,
+      "token_match_ratio": 0.3515625,
+      "finish_reason": "length",
+      "ref_text": "```\n\nOkay, I need to implement an in-order traversal of a binary tree without recursion. Then extend it to Morris traversal which uses O(1) space. Let me think about how to approach this.\n\nFirst, the ",
+      "our_text": "```\n\nOkay, I need to implement an in-order traversal of a binary tree without recursion. Then extend it to Morris traversal which uses O(1) space. Let me think about how to approach this.\n\nFirst, the "
+    },
+    {
+      "index": 22,
+      "prompt": "List the planets of the solar system in order of distance from the Sun, give their approximate diameters, orbital period",
+      "prompt_tokens": 53,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 115,
+      "first_divergence": 115,
+      "token_match_ratio": 0.8984375,
+      "finish_reason": "length",
+      "ref_text": " The commentary should include the following: the planet with the most moons, the planet with the most extreme temperature variation, and the planet with the most prominent ring system. The table shou",
+      "our_text": " The commentary should include the following: the planet with the most moons, the planet with the most extreme temperature variation, and the planet with the most prominent ring system. The table shou"
+    },
+    {
+      "index": 23,
+      "prompt": "Summarise the plot of Shakespeare's Hamlet in exactly five sentences, then explain in one paragraph why the play is ofte",
+      "prompt_tokens": 48,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 2,
+      "first_divergence": 2,
+      "token_match_ratio": 0.015625,
+      "finish_reason": "length",
+      "ref_text": " The summary must be in English, and the explanation must be in English. The summary must be in English, and the explanation must be in English. The summary must be in English, and the explanation mus",
+      "our_text": " The summary should be in English, and the explanation should be in English. The summary should be in English, and the explanation should be in English. The summary should be in English, and the expla"
+    },
+    {
+      "index": 24,
+      "prompt": "An aerial rope-way has two stationary towers 400 metres apart. The cable sags 12 metres at the middle. Assuming the cabl",
+      "prompt_tokens": 72,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 47,
+      "first_divergence": 47,
+      "token_match_ratio": 0.3671875,
+      "finish_reason": "length",
+      "ref_text": " Also, find the length of the cable if the cable sags 12 metres at the middle and the cable is 400 metres long. Explain why the length is different from the previous answer. Finally, explain why the c",
+      "our_text": " Also, find the length of the cable if the cable sags 12 metres at the middle and the cable is 400 metres long. Explain why the length is different from the previous answer. Finally, explain why the l"
+    },
+    {
+      "index": 25,
+      "prompt": "写一篇关于城市绿地的短文：说明公园和树木对城市气候、居民健康和生物多样性的影响，并提出三项可以在一年内实施的具体措施。请使用正式的书面语，并在结尾用一个反问句收束全文。",
+      "prompt_tokens": 51,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 11,
+      "first_divergence": 11,
+      "token_match_ratio": 0.0859375,
+      "finish_reason": "length",
+      "ref_text": " **城市绿地：自然与城市的和谐共生**\n\n城市化进程的加速使高楼林立、道路纵横，然而，城市绿地作为自然与人类活动的交汇点，正发挥着不可替代的作用。公园和树木不仅是城市景观的重要组成部分，更是调节气候、提升居民健康水平、维护生物多样性的重要生态资源。\n\n首先，城市绿地对气候调节具有显著影响。树木通过光合作用吸收二氧化碳，释放氧气，同时其叶片能够有效降低周围环境的温度，减少“热岛效应”。此外，绿地还",
+      "our_text": " **城市绿地：自然与城市的和谐共生**\n\n城市绿地，尤其是公园和树木，是现代都市中不可或缺的生态要素。它们不仅为城市居民提供休憩空间，还在调节气候、提升健康水平和维护生物多样性方面发挥着关键作用。随着城市化进程的加速，绿地的保护与扩展已成为可持续发展的核心议题。\n\n首先，公园和树木对城市气候具有显著的调节作用。树木通过光合作用吸收二氧化碳，释放氧气，同时其叶片能有效降低周围空气温度，减少热岛效应"
+    },
+    {
+      "index": 26,
+      "prompt": "You are given a log file in which each line contains a timestamp and a message. Design an algorithm that finds the first",
+      "prompt_tokens": 61,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 34,
+      "first_divergence": 34,
+      "token_match_ratio": 0.265625,
+      "finish_reason": "length",
+      "ref_text": " Also, explain how the algorithm handles the case where the log file is very large, and how the algorithm can be modified to handle the case where the log file is not sorted by time.\n\nTo solve this pr",
+      "our_text": " Also, explain how the algorithm handles the case where the log file is very large, and how the algorithm can be modified to handle the case where the log file is not stored in memory.\n\nTo solve this "
+    },
+    {
+      "index": 27,
+      "prompt": "Rewrite the following sentence in three different registers: formal academic English, informal spoken English, and legal",
+      "prompt_tokens": 64,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 2,
+      "first_divergence": 2,
+      "token_match_ratio": 0.015625,
+      "finish_reason": "length",
+      "ref_text": " \n\nSure! Here are the three versions of the sentence in different registers:\n\n1. **Formal Academic English**: \"In the event that the tenant fails to remit the rent within the stipulated timeframe, the",
+      "our_text": " \n\nSure, here are three versions of the sentence in different registers:\n\n1. **Formal Academic English**: \"In the event that the tenant fails to remit the rent within the stipulated timeframe, the lan"
+    },
+    {
+      "index": 28,
+      "prompt": "Describe the water cycle for a curious ten-year-old: evaporation, condensation, precipitation, and collection, including",
+      "prompt_tokens": 66,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": false,
+      "common_prefix": 31,
+      "first_divergence": 31,
+      "token_match_ratio": 0.2421875,
+      "finish_reason": "length",
+      "ref_text": " Make sure to use the words \"water cycle\" and \"sun\" in the response. The response should be in English, and the total length should be between 500 and 600 words.\nOkay, so I need to explain the water c",
+      "our_text": " Make sure to use the words \"water cycle\" and \"sun\" in the response. The response should be in English, and the total length should be around 300 words.\nOkay, let's see. The user wants me to describe "
+    },
+    {
+      "index": 29,
+      "prompt": "The quick brown fox jumps over the lazy dog. The lazy dog barks at the quick brown fox. A second fox watches from the ed",
+      "prompt_tokens": 68,
+      "ref_tokens": 128,
+      "our_tokens": 128,
+      "exact_match": true,
+      "common_prefix": 128,
+      "first_divergence": null,
+      "token_match_ratio": 1.0,
+      "finish_reason": "length",
+      "ref_text": " The quick brown fox jumps over the lazy dog. The lazy dog barks at the quick brown fox. A second fox watches from the edge of the forest while the dog runs in circles. The quick brown fox jumps over ",
+      "our_text": " The quick brown fox jumps over the lazy dog. The lazy dog barks at the quick brown fox. A second fox watches from the edge of the forest while the dog runs in circles. The quick brown fox jumps over "
+    }
+  ],
+  "engine_elapsed_s": 6.283486207947135
+}
