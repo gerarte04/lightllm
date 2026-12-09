@@ -1,0 +1,195 @@
+[13:38:23] model=Qwen/Qwen3-8B dtype=bfloat16 device=auto out=/root/lightllm/out quick=0 only=all
+[13:38:26] === stage: env ===
+[env] written /root/lightllm/out/raw/env.json: NVIDIA GeForce RTX 4090 | torch 2.14.0+cu130 | cuda 13.0 | vllm 0.35.0
+[13:38:29] === stage: correctness ===
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/399 [00:00<?, ?it/s]Loading weights:  36%|███▌      | 143/399 [00:00<00:00, 1282.53it/s]Loading weights: 100%|██████████| 399/399 [00:00<00:00, 2063.77it/s]
+[reference] 1/30 prompt_tokens=124 gen_tokens=128
+[reference] 2/30 prompt_tokens=53 gen_tokens=128
+[reference] 3/30 prompt_tokens=246 gen_tokens=128
+[reference] 4/30 prompt_tokens=71 gen_tokens=128
+[reference] 5/30 prompt_tokens=71 gen_tokens=128
+[reference] 6/30 prompt_tokens=76 gen_tokens=128
+[reference] 7/30 prompt_tokens=93 gen_tokens=128
+[reference] 8/30 prompt_tokens=81 gen_tokens=128
+[reference] 9/30 prompt_tokens=79 gen_tokens=128
+[reference] 10/30 prompt_tokens=89 gen_tokens=128
+[reference] 11/30 prompt_tokens=92 gen_tokens=128
+[reference] 12/30 prompt_tokens=72 gen_tokens=128
+[reference] 13/30 prompt_tokens=54 gen_tokens=128
+[reference] 14/30 prompt_tokens=82 gen_tokens=128
+[reference] 15/30 prompt_tokens=57 gen_tokens=128
+[reference] 16/30 prompt_tokens=62 gen_tokens=128
+[reference] 17/30 prompt_tokens=72 gen_tokens=128
+[reference] 18/30 prompt_tokens=84 gen_tokens=128
+[reference] 19/30 prompt_tokens=64 gen_tokens=128
+[reference] 20/30 prompt_tokens=64 gen_tokens=128
+[reference] 21/30 prompt_tokens=98 gen_tokens=128
+[reference] 22/30 prompt_tokens=91 gen_tokens=128
+[reference] 23/30 prompt_tokens=53 gen_tokens=128
+[reference] 24/30 prompt_tokens=48 gen_tokens=128
+[reference] 25/30 prompt_tokens=72 gen_tokens=128
+[reference] 26/30 prompt_tokens=51 gen_tokens=128
+[reference] 27/30 prompt_tokens=61 gen_tokens=128
+[reference] 28/30 prompt_tokens=64 gen_tokens=128
+[reference] 29/30 prompt_tokens=66 gen_tokens=128
+[reference] 30/30 prompt_tokens=68 gen_tokens=128
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+exact match 36.7%  token-level match 53.4%  max |dlogit| 4.53e-01
+[13:41:05] === stage: serving ===
+[13:41:05] starting server 'serving_static_contiguous': python scripts/serve.py --model-id Qwen/Qwen3-8B --batching-mode static --kv-cache-mode contiguous --max-seqs 128 --max-model-len 2048 --max-kv-tokens 36864 --block-size 16 --dtype bfloat16 --port 8000
+[13:41:14] server 'serving_static_contiguous' ready after 9s
+[serving:static_contiguous] rate=1 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 1 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:50 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/static_contiguous --result-filename rps_1.json
+[serving:static_contiguous] 1 rps: p99 ttft 23783.58320457861 ms, 232.96063159371585 tok/s, goodput 0.006666666666666667
+[serving:static_contiguous] 1/7 points, stopped: p99_ttft_exceeded
+[13:44:42] stopping server 'serving_static_contiguous' (pid 4208)
+[13:44:43] GPU memory released (1 MiB in use)
+[13:44:43] starting server 'serving_cb_contiguous': python scripts/serve.py --model-id Qwen/Qwen3-8B --batching-mode continuous --kv-cache-mode contiguous --max-seqs 128 --max-model-len 2048 --max-kv-tokens 36864 --block-size 16 --dtype bfloat16 --port 8000
+[13:44:52] server 'serving_cb_contiguous' ready after 9s
+[serving:cb_contiguous] rate=1 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 1 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:50 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_contiguous --result-filename rps_1.json
+[serving:cb_contiguous] 1 rps: p99 ttft 144.2707288591191 ms, 236.50771783079932 tok/s, goodput 0.94
+[serving:cb_contiguous] rate=2 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 2 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:50 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_contiguous --result-filename rps_2.json
+[serving:cb_contiguous] 2 rps: p99 ttft 222.320940666832 ms, 421.26175949857634 tok/s, goodput 0.14666666666666667
+[serving:cb_contiguous] rate=4 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 4 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:50 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_contiguous --result-filename rps_4.json
+[serving:cb_contiguous] 4 rps: p99 ttft 18482.599601782855 ms, 512.3391035433118 tok/s, goodput 0.026666666666666665
+[serving:cb_contiguous] 3/7 points, stopped: p99_ttft_exceeded
+[13:51:38] stopping server 'serving_cb_contiguous' (pid 5045)
+[13:51:39] GPU memory released (1 MiB in use)
+[13:51:39] starting server 'serving_cb_paged': python scripts/serve.py --model-id Qwen/Qwen3-8B --batching-mode continuous --kv-cache-mode paged --max-seqs 128 --max-model-len 2048 --max-kv-tokens 36864 --block-size 16 --dtype bfloat16 --port 8000
+[13:51:49] server 'serving_cb_paged' ready after 9s
+[serving:cb_paged] rate=1 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 1 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:50 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_paged --result-filename rps_1.json
+[serving:cb_paged] 1 rps: p99 ttft 163.45291670644653 ms, 235.54934730165752 tok/s, goodput 0.94
+[serving:cb_paged] rate=2 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 2 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:50 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_paged --result-filename rps_2.json
+[serving:cb_paged] 2 rps: p99 ttft 214.6965188905596 ms, 420.1507706575062 tok/s, goodput 0.16666666666666669
+[serving:cb_paged] rate=4 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 4 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:50 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_paged --result-filename rps_4.json
+[serving:cb_paged] 4 rps: p99 ttft 9077.022795025257 ms, 541.1994357771863 tok/s, goodput 0.03333333333333333
+[serving:cb_paged] rate=8 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 8 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:50 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_paged --result-filename rps_8.json
+[serving:cb_paged] 8 rps: p99 ttft 26744.90931080421 ms, 556.5649453710216 tok/s, goodput 0.013333333333333332
+[serving:cb_paged] 4/7 points, stopped: p99_ttft_exceeded
+[13:59:56] stopping server 'serving_cb_paged' (pid 6398)
+[13:59:57] GPU memory released (1 MiB in use)
+[13:59:57] starting server 'serving_vllm': vllm serve Qwen/Qwen3-8B --dtype bfloat16 --no-enable-prefix-caching --gpu-memory-utilization 0.90 --max-model-len 2048 --port 8000
+[14:02:16] server 'serving_vllm' ready after 138s
+[serving:vllm] rate=1 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 1 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:50 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/vllm --result-filename rps_1.json
+[serving:vllm] 0/7 points, stopped: exit_code_-15: vllm bench serve failed at 1 rps
+[14:03:54] WARNING: serving sweep 'vllm' failed
+[14:03:54] stopping server 'serving_vllm' (pid 8170)
+[14:03:55] GPU memory released (1 MiB in use)
+[14:06:02] model=Qwen/Qwen3-8B dtype=bfloat16 device=auto out=/root/lightllm/out quick=0 only=all
+[14:06:04] === stage: env ===
+[env] written /root/lightllm/out/raw/env.json: NVIDIA GeForce RTX 4090 | torch 2.14.0+cu130 | cuda 13.0 | vllm 0.35.0
+[14:06:07] === stage: correctness ===
+Loading weights:   0%|          | 0/399 [00:00<?, ?it/s]Loading weights: 100%|██████████| 399/399 [00:00<00:00, 6157.70it/s]
+[reference] 1/30 prompt_tokens=124 gen_tokens=128
+[reference] 2/30 prompt_tokens=53 gen_tokens=128
+[reference] 3/30 prompt_tokens=246 gen_tokens=128
+[reference] 4/30 prompt_tokens=71 gen_tokens=128
+[reference] 5/30 prompt_tokens=71 gen_tokens=128
+[reference] 6/30 prompt_tokens=76 gen_tokens=128
+[reference] 7/30 prompt_tokens=93 gen_tokens=128
+[reference] 8/30 prompt_tokens=81 gen_tokens=128
+[reference] 9/30 prompt_tokens=79 gen_tokens=128
+[reference] 10/30 prompt_tokens=89 gen_tokens=128
+[reference] 11/30 prompt_tokens=92 gen_tokens=128
+[reference] 12/30 prompt_tokens=72 gen_tokens=128
+[reference] 13/30 prompt_tokens=54 gen_tokens=128
+[reference] 14/30 prompt_tokens=82 gen_tokens=128
+[reference] 15/30 prompt_tokens=57 gen_tokens=128
+[reference] 16/30 prompt_tokens=62 gen_tokens=128
+[reference] 17/30 prompt_tokens=72 gen_tokens=128
+[reference] 18/30 prompt_tokens=84 gen_tokens=128
+[reference] 19/30 prompt_tokens=64 gen_tokens=128
+[reference] 20/30 prompt_tokens=64 gen_tokens=128
+[reference] 21/30 prompt_tokens=98 gen_tokens=128
+[reference] 22/30 prompt_tokens=91 gen_tokens=128
+[reference] 23/30 prompt_tokens=53 gen_tokens=128
+[reference] 24/30 prompt_tokens=48 gen_tokens=128
+[reference] 25/30 prompt_tokens=72 gen_tokens=128
+[reference] 26/30 prompt_tokens=51 gen_tokens=128
+[reference] 27/30 prompt_tokens=61 gen_tokens=128
+[reference] 28/30 prompt_tokens=64 gen_tokens=128
+[reference] 29/30 prompt_tokens=66 gen_tokens=128
+[reference] 30/30 prompt_tokens=68 gen_tokens=128
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+exact match 36.7%  token-level match 53.4%  max |dlogit| 4.53e-01
+[14:08:51] === stage: serving ===
+[14:08:51] starting server 'serving_static_contiguous': python scripts/serve.py --model-id Qwen/Qwen3-8B --batching-mode static --kv-cache-mode contiguous --max-seqs 128 --max-model-len 2048 --max-kv-tokens 36864 --block-size 16 --dtype bfloat16 --port 8000
+[14:09:00] server 'serving_static_contiguous' ready after 9s
+[serving:static_contiguous] rate=1 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 1 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/static_contiguous --result-filename rps_1.json
+[serving:static_contiguous] 1 rps: p99 ttft 25034.578466825187 ms, 224.3917759888281 tok/s, goodput 0.006666666666666666
+[serving:static_contiguous] 1/7 points, stopped: p99_ttft_exceeded
+[14:12:34] stopping server 'serving_static_contiguous' (pid 11134)
+[14:12:35] GPU memory released (1 MiB in use)
+[14:12:35] starting server 'serving_cb_contiguous': python scripts/serve.py --model-id Qwen/Qwen3-8B --batching-mode continuous --kv-cache-mode contiguous --max-seqs 128 --max-model-len 2048 --max-kv-tokens 36864 --block-size 16 --dtype bfloat16 --port 8000
+[14:12:44] server 'serving_cb_contiguous' ready after 9s
+[serving:cb_contiguous] rate=1 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 1 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_contiguous --result-filename rps_1.json
+[serving:cb_contiguous] 1 rps: p99 ttft 131.68317829957223 ms, 236.61752302927104 tok/s, goodput 0.9933333333333333
+[serving:cb_contiguous] rate=2 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 2 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_contiguous --result-filename rps_2.json
+[serving:cb_contiguous] 2 rps: p99 ttft 223.2900673337279 ms, 433.0813521482695 tok/s, goodput 1.0
+[serving:cb_contiguous] rate=4 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 4 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_contiguous --result-filename rps_4.json
+[serving:cb_contiguous] 4 rps: p99 ttft 16728.248901725747 ms, 517.4046655488426 tok/s, goodput 0.47333333333333333
+[serving:cb_contiguous] 3/7 points, stopped: p99_ttft_exceeded
+[14:19:33] stopping server 'serving_cb_contiguous' (pid 12080)
+[14:19:34] GPU memory released (1 MiB in use)
+[14:19:34] starting server 'serving_cb_paged': python scripts/serve.py --model-id Qwen/Qwen3-8B --batching-mode continuous --kv-cache-mode paged --max-seqs 128 --max-model-len 2048 --max-kv-tokens 36864 --block-size 16 --dtype bfloat16 --port 8000
+[14:19:43] server 'serving_cb_paged' ready after 9s
+[serving:cb_paged] rate=1 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 1 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_paged --result-filename rps_1.json
+[serving:cb_paged] 1 rps: p99 ttft 159.396072011441 ms, 239.5964155699193 tok/s, goodput 1.0
+[serving:cb_paged] rate=2 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 2 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_paged --result-filename rps_2.json
+[serving:cb_paged] 2 rps: p99 ttft 227.11842241697013 ms, 417.4430538466935 tok/s, goodput 0.9533333333333333
+[serving:cb_paged] rate=4 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 4 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_paged --result-filename rps_4.json
+[serving:cb_paged] 4 rps: p99 ttft 9822.70467999857 ms, 525.420770383584 tok/s, goodput 0.21333333333333337
+[serving:cb_paged] rate=8 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 8 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/cb_paged --result-filename rps_8.json
+[serving:cb_paged] 8 rps: p99 ttft 27894.018270806406 ms, 558.4603076242624 tok/s, goodput 0.08666666666666666
+[serving:cb_paged] 4/7 points, stopped: p99_ttft_exceeded
+[14:27:58] stopping server 'serving_cb_paged' (pid 13906)
+[14:27:59] GPU memory released (1 MiB in use)
+[14:27:59] starting server 'serving_vllm': vllm serve Qwen/Qwen3-8B --dtype bfloat16 --no-enable-prefix-caching --gpu-memory-utilization 0.90 --max-model-len 2048 --port 8000
+[14:28:42] server 'serving_vllm' ready after 42s
+[serving:vllm] rate=1 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 1 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/vllm --result-filename rps_1.json
+[serving:vllm] 1 rps: p99 ttft 97.89421893889083 ms, 257.4267742296316 tok/s, goodput 1.0
+[serving:vllm] rate=2 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 2 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/vllm --result-filename rps_2.json
+[serving:vllm] 2 rps: p99 ttft 117.6508274045772 ms, 492.47849295099275 tok/s, goodput 1.0
+[serving:vllm] rate=4 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 4 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/vllm --result-filename rps_4.json
+[serving:vllm] 4 rps: p99 ttft 163.94560886081305 ms, 902.807078942274 tok/s, goodput 1.0
+[serving:vllm] rate=8 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 8 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/vllm --result-filename rps_8.json
+[serving:vllm] 8 rps: p99 ttft 1312.0942152990024 ms, 1470.937445406965 tok/s, goodput 0.86
+[serving:vllm] rate=12 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 12 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/vllm --result-filename rps_12.json
+[serving:vllm] 12 rps: p99 ttft 6111.446279354859 ms, 1518.6462976113146 tok/s, goodput 0.6533333333333333
+[serving:vllm] rate=16 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 16 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/vllm --result-filename rps_16.json
+[serving:vllm] 16 rps: p99 ttft 8306.747816875577 ms, 1564.323088818595 tok/s, goodput 0.6533333333333333
+[serving:vllm] rate=24 rps: vllm bench serve --model Qwen/Qwen3-8B --tokenizer Qwen/Qwen3-8B --request-rate 24 --num-prompts 150 --seed 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,95,99 --dataset-name random --random-input-len 256 --random-output-len 256 --random-range-ratio 0.8 --burstiness 1.0 --backend openai --endpoint /v1/completions --goodput ttft:500 tpot:100 --save-result --save-detailed --ignore-eos --num-warmups 10 --result-dir /root/lightllm/out/raw/serving/vllm --result-filename rps_24.json
+[serving:vllm] 24 rps: p99 ttft 10605.44306474272 ms, 1600.9181837060378 tok/s, goodput 0.6933333333333334
+[serving:vllm] 7/7 points, stopped: sweep_complete
+[14:37:28] stopping server 'serving_vllm' (pid 16058)
+[14:37:29] GPU memory released (1 MiB in use)
+[14:37:29] === stage: memory ===
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+[memory:cb_contiguous] concurrency=4: 98 tok/s, waste 48.2%, peak active 4, peak VRAM 21899.52 MB
+[memory:cb_contiguous] concurrency=8: 183 tok/s, waste 48.2%, peak active 8, peak VRAM 21926.765056 MB
+[memory:cb_contiguous] concurrency=16: 305 tok/s, waste 48.2%, peak active 16, peak VRAM 21990.425088 MB
+[memory:cb_contiguous] concurrency=32: 358 tok/s, waste 48.2%, peak active 26, peak VRAM 22052.632064 MB
+[memory:cb_paged] concurrency=4: 99 tok/s, waste 1.0%, peak active 4, peak VRAM 21899.52 MB
+[memory:cb_paged] concurrency=8: 184 tok/s, waste 1.0%, peak active 8, peak VRAM 21926.765056 MB
+[memory:cb_paged] concurrency=16: 301 tok/s, waste 1.0%, peak active 16, peak VRAM 21990.425088 MB
+[W1209 15:02:09.781862152 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 79691776 bytes (free: 60555264, total: 25252724736).
+[memory:cb_paged] concurrency=32: 412 tok/s, waste 1.0%, peak active 32, peak VRAM 22109.039616 MB
+[memory:cb_paged] concurrency=48: 476 tok/s, waste 1.0%, peak active 48, peak VRAM 22216.523264 MB
+[W1209 15:04:13.858016828 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 117440512 bytes (free: 85721088, total: 25252724736).
+[memory:cb_paged] concurrency=64: KV cache OOM (KV Cache OOM: no free blocks available for allocation.)
+[memory:static_contiguous] concurrency=4: 70 tok/s, waste 47.7%, peak active 4, peak VRAM 22051.114496 MB
+[memory:static_contiguous] concurrency=8: 118 tok/s, waste 47.1%, peak active 8, peak VRAM 22253.13536 MB
+[memory:static_contiguous] concurrency=16: 209 tok/s, waste 46.9%, peak active 16, peak VRAM 22655.432192 MB
+[memory:static_contiguous] concurrency=32: 232 tok/s, waste 46.7%, peak active 26, peak VRAM 23151.780864 MB
+[15:23:17] === stage: profile ===
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+USDT:2026-12-09 15:23:26 20725:20725 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-09 15:23:27 20725:20725 SyncActivityProfilerHandler.cpp:46] profiler_stop
+[profile] batch=1: step 45.31 ms, gpu busy 21.274705250000043, attention 1.89ms (4%), gemm 16.70ms (37%), sampling_norm 2.42ms (5%), scheduler_cpu_overhead 24.04ms (53%)
+USDT:2026-12-09 15:23:47 20725:20725 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-09 15:23:49 20725:20725 SyncActivityProfilerHandler.cpp:46] profiler_stop
+[profile] batch=16: step 57.06 ms, gpu busy 29.963686399999773, attention 6.93ms (12%), gemm 19.42ms (34%), sampling_norm 3.31ms (6%), scheduler_cpu_overhead 27.09ms (47%)
+[15:24:07] === stage: report ===
+[report] /root/lightllm/out/metrics.json and /root/lightllm/out/summary.md written; 4/4 plots in /root/lightllm/out/plots
+[15:24:09] report: /root/lightllm/out/summary.md, /root/lightllm/out/metrics.json, /root/lightllm/out/plots
+[15:24:09] done. failed stages: none

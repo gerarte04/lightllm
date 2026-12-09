@@ -1,0 +1,85 @@
+{
+  "config": "cb_contiguous",
+  "model": "Qwen/Qwen3-8B",
+  "base_url": "http://127.0.0.1:8000",
+  "backend": "openai",
+  "endpoint": "/v1/completions",
+  "workload": {
+    "dataset": "random",
+    "random_input_len": 256,
+    "random_output_len": 256,
+    "random_range_ratio": 0.8,
+    "ignore_eos": true,
+    "burstiness": 1.0,
+    "num_prompts": 150,
+    "num_warmups": 10,
+    "seed": 0,
+    "max_concurrency": null
+  },
+  "slo": {
+    "ttft_ms": 500,
+    "tpot_ms": 100
+  },
+  "ttft_stop_ms": 15000.0,
+  "rates_requested": [
+    1.0,
+    2.0,
+    4.0,
+    8.0,
+    12.0,
+    16.0,
+    24.0
+  ],
+  "stop_reason": "p99_ttft_exceeded",
+  "date": "2026-12-09T14:19:33Z",
+  "points": [
+    {
+      "request_rate_rps": 1.0,
+      "file": "rps_1.json",
+      "p50_ttft_ms": 92.10984350647777,
+      "p99_ttft_ms": 131.68317829957223,
+      "p50_tpot_ms": 44.03822396799356,
+      "p99_tpot_ms": 85.64578947746456,
+      "p99_itl_ms": 91.66418254608288,
+      "output_throughput_tok_s": 236.61752302927104,
+      "request_throughput_req_s": 0.9033501770015439,
+      "goodput_ttft": null,
+      "goodput_tpot": null,
+      "goodput_ttft_tpot": 0.9933333333333333,
+      "completed": 150,
+      "duration_s": 166.04856435395777
+    },
+    {
+      "request_rate_rps": 2.0,
+      "file": "rps_2.json",
+      "p50_ttft_ms": 119.45180059410632,
+      "p99_ttft_ms": 223.2900673337279,
+      "p50_tpot_ms": 65.07287740163287,
+      "p99_tpot_ms": 81.87446641379019,
+      "p99_itl_ms": 112.28518003597854,
+      "output_throughput_tok_s": 433.0813521482695,
+      "request_throughput_req_s": 1.6269428941932036,
+      "goodput_ttft": null,
+      "goodput_tpot": null,
+      "goodput_ttft_tpot": 1.0,
+      "completed": 150,
+      "duration_s": 92.19745851890184
+    },
+    {
+      "request_rate_rps": 4.0,
+      "file": "rps_4.json",
+      "p50_ttft_ms": 787.8286549821496,
+      "p99_ttft_ms": 16728.248901725747,
+      "p50_tpot_ms": 83.6658325511097,
+      "p99_tpot_ms": 132.8778296474222,
+      "p99_itl_ms": 179.64677764801286,
+      "output_throughput_tok_s": 517.4046655488426,
+      "request_throughput_req_s": 1.977896985966166,
+      "goodput_ttft": null,
+      "goodput_tpot": null,
+      "goodput_ttft_tpot": 0.47333333333333333,
+      "completed": 150,
+      "duration_s": 75.83812557696365
+    }
+  ]
+}
