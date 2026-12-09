@@ -99,6 +99,10 @@ class GroupQueryAttention(nn.Module):
         if cache is not None and ctx is None:
             raise ValueError("a PagedContext is required when a paged cache is provided")
 
+        if ctx is not None and ctx.num_new_tokens is not None:        # chunked pass: flat tokens
+            with span("attn_o_proj"):
+                return self.o_proj(self._attend_cached_rows(q, k, v, cache, ctx).unsqueeze(0))     # (1,N,H*D)
+
         if cache is None or ctx.block_tables is None:               # no cache / prefill: in-batch K/V
             if cache is not None:
                 with span("attn_cache_write"):
@@ -128,6 +132,36 @@ class GroupQueryAttention(nn.Module):
         k_tok = k.transpose(1, 2).reshape(B * T, self.num_kv_heads, self.head_dim)
         v_tok = v.transpose(1, 2).reshape(B * T, self.num_kv_heads, self.head_dim)
         cache.write(self.layer_idx, k_tok, v_tok, ctx.slot_mapping)
+
+    def _attend_cached_rows(self, q, k, v, cache, ctx):
+        """Chunked pass: q, k, v (1, H, N, d) -> (N, H*D)."""
+        num_decode, N = ctx.num_decode, q.size(2)
+        with span("attn_cache_write"):
+            cache.write(self.layer_idx, k[0].transpose(0, 1), v[0].transpose(0, 1), ctx.slot_mapping)
+        q_tok = q[0].transpose(0, 1)                               # (N, H, d)
+        new, lens = ctx.num_new_tokens, ctx.seq_lens
+        outputs = []
+        if num_decode:
+            outputs.append(self._gathered_attention(
+                q_tok[:num_decode].unsqueeze(2), cache, ctx, slice(0, num_decode), (lens - new)[:num_decode, None]))
+        if N > num_decode:
+            width, num_chunks = ctx.chunk_width, lens[num_decode:].size(0)
+            q_chunk = q_tok.index_select(0, ctx.chunk_index.flatten())
+            q_chunk = q_chunk.view(num_chunks, width, self.num_att_heads, self.head_dim).transpose(1, 2)
+            q_pos = (lens[num_decode:] - new[num_decode:])[:, None] + torch.arange(width, device=q.device)
+            q_pos = torch.minimum(q_pos, (lens[num_decode:] - 1)[:, None])       # padded queries: last position
+            out = self._gathered_attention(q_chunk, cache, ctx, slice(num_decode, None), q_pos)
+            outputs.append(out.index_select(0, ctx.chunk_flat))
+        return torch.cat(outputs)                                  # (N, H*D)
+
+    def _gathered_attention(self, q, cache, ctx, rows, q_pos):
+        """q (R, H, T, d), q_pos (R, T) -> (R*T, H*D)."""
+        with span("attn_gather"):
+            k, v = cache.gather(self.layer_idx, ctx.block_tables[rows])
+        with span("attn_sdpa"):
+            k_idx = torch.arange(k.size(2), device=q.device)
+            keep = k_idx[None, None, None, :] <= q_pos[:, None, :, None]              # (R,1,T,L)
+            return self._attend(q, k, v, keep).flatten(0, 1)
 
     # --- attention masks (True = attend, for SDPA) -------------------------
     def _causal_pad_keep(self, T, pad_size, device):
@@ -207,7 +241,9 @@ class Model(nn.Module):
         B, T, _ = x.shape
         if pad_size is None:
             pad_size = torch.zeros((B,), dtype=torch.long, device=x.device)
-        if ctx is not None and ctx.block_tables is not None:
+        if ctx is not None and ctx.positions is not None:                       # chunked pass: flat tokens
+            positions = ctx.positions[None, :]                                  # (1,N)
+        elif ctx is not None and ctx.block_tables is not None:
             positions = ctx.seq_lens[:, None] - T + torch.arange(T, device=x.device)[None, :]
         else:
             positions = torch.arange(T, device=x.device)[None, :] - pad_size[:, None]   # (B,T)
@@ -235,14 +271,18 @@ class Transformer(nn.Module):
             pad_size: torch.Tensor = None,
             ctx: PagedContext = None,
             logits_to_keep: int | None = None,
+            logits_rows: torch.Tensor = None,
             ) -> torch.Tensor:
         """logits_to_keep=N computes the LM head for the last N positions only.
 
         The full (B,T,V) logits cost B*T*vocab elements; a serving prefill only
         samples the last position, so the runner passes logits_to_keep=1.
+        logits_rows: flat positions to compute in a chunked pass instead.
         """
         h = self.model(x, cache, pad_size, ctx)
-        if logits_to_keep is not None:
+        if logits_rows is not None:
+            h = h[:, logits_rows]
+        elif logits_to_keep is not None:
             h = h[:, -logits_to_keep:, :]
         with span("lm_head"):
             return self.lm_head(h)

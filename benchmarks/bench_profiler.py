@@ -63,10 +63,10 @@ def build_engine(model, batch_size: int, seq_len: int, steps: int, args):
                          kv_tokens=args.kv_tokens or None)
     rng = set_seed(args.seed)
     vocab = model.config.vocab_size
-    for _ in range(batch_size):
-        engine.add_request(random_token_ids(rng, seq_len, vocab), max_tokens=steps + 2,
-                           temperature=0.0, ignore_eos=True)
-    engine.step()                                    # prefill: the next steps decode at seq_len
+    seqs = [engine.add_request(random_token_ids(rng, seq_len, vocab), max_tokens=steps + 2,
+                               temperature=0.0, ignore_eos=True) for _ in range(batch_size)]
+    while not all(seq.output_ids for seq in seqs):  # chunked prefill: the next steps decode at seq_len
+        engine.step()
     return engine
 
 

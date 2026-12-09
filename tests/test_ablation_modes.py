@@ -209,7 +209,7 @@ def test_request_that_cannot_fit_is_rejected():
     sched.add(small)
     assert sched.schedule().seqs == [small]
     assert cm.seq_reserved == {1: 7} and cm.allocated_tokens_capacity() == 7
-    cm.append_tokens(1, 14)                                                       # fills the reserved block
+    cm.append_tokens(1, 16)                                                       # fills the reserved block
     with pytest.raises(MemoryError):
         cm.append_tokens(1, 1)
     cm.free(small.seq_id)

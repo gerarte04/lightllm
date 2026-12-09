@@ -13,6 +13,7 @@ class SeqStatus(Enum):
 class BatchPhase(Enum):
     PREFILL = auto()
     DECODE = auto()
+    MIXED = auto()        # chunked prefill: decode rows and prefill chunks in one forward pass
 
 
 @dataclass
@@ -56,8 +57,23 @@ class Sequence:
 
 @dataclass
 class Batch:
-    seqs: list[Sequence]
+    """One forward pass. A MIXED batch (chunked prefill) is a flat token stream:
+    decode rows first (one token each), then one prompt chunk per prefill row."""
+    seqs: list[Sequence]                  # every row of the forward pass
     phase: BatchPhase
+    chunks: list[tuple[int, int]] | None = None    # MIXED: (start, length) per prefill row
+
+    @property
+    def num_decode(self) -> int:
+        return len(self.seqs) - len(self.chunks) if self.chunks is not None else (
+            len(self.seqs) if self.phase is BatchPhase.DECODE else 0)
+
+    token_rows: list[Sequence] | None = None    # MIXED: rows that sample a token
+
+    @property
+    def sampled(self) -> list[Sequence]:
+        """Rows that sample a token."""
+        return self.seqs if self.token_rows is None else self.token_rows
 
 
 def pad_rows(rows: list, fill_id: int, device, left: bool = True) -> tuple[torch.Tensor, torch.Tensor]:

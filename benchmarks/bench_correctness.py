@@ -130,23 +130,26 @@ def select_prompts(args, tokenizer):
 
 
 # ----------------------------------------------------------------------------- engine
-def prefill_step_with_logits(engine):
-    """Run the engine's prefill step and also return (seq_ids, last-position logits)."""
-    import torch
-    from core.sequence import BatchPhase, pad_rows
-
-    batch = engine.scheduler.schedule()
-    assert batch.phase is BatchPhase.PREFILL and batch.seqs
+def prefill_with_logits(engine, seqs):
+    """Run the engine until every prompt is prefilled; returns each request's last-position
+    prompt logits, captured from the pass that ran the last chunk of that prompt."""
     runner = engine.runner
-    seqs = batch.seqs
-    input_ids, pad_size = pad_rows([s.prompt_ids for s in seqs], runner.pad_id, runner.device)
-    ctx = runner.cm.prefill_context([s.seq_id for s in seqs], [len(s.prompt_ids) for s in seqs], runner.device)
-    with torch.no_grad():
-        logits = runner.model(input_ids, cache=runner.cache, pad_size=pad_size, ctx=ctx,
-                              logits_to_keep=1)[:, -1, :].float().cpu()
-    next_tokens = runner.run(batch)
-    engine.scheduler.update(batch, next_tokens)
-    return [s.seq_id for s in seqs], logits
+    captured = {}
+    sample = runner._sample
+
+    def spy(sampled, logits, history=None):
+        for row, seq in enumerate(sampled):
+            if not seq.output_ids:                  # the first token is sampled from these logits
+                captured[seq.seq_id] = logits[row].float().cpu()
+        return sample(sampled, logits, history)
+
+    runner._sample = spy
+    try:
+        while len(captured) < len(seqs):
+            engine.step()
+    finally:
+        runner._sample = sample
+    return [captured[seq.seq_id] for seq in seqs]
 
 
 def run_engine(args) -> dict:
@@ -178,16 +181,14 @@ def run_engine(args) -> dict:
     seqs = [engine.add_request(ids, max_tokens=args.max_tokens, temperature=0.0)
             for _, ids in prompts]
     started = time.perf_counter()
-    seq_order, first_logits = prefill_step_with_logits(engine)
+    first_logits = prefill_with_logits(engine, seqs)
     while engine.has_unfinished():
         engine.step()
     sync(engine.runner.device)
     elapsed = time.perf_counter() - started
-    index_of = {seq.seq_id: i for i, seq in enumerate(seqs)}
 
     rows, logits_rows = [], []
-    for row, seq_id in enumerate(seq_order):
-        i = index_of[seq_id]
+    for i, first_logit in enumerate(first_logits):
         ref_ids = reference["prompts"][i]["gen_ids"]
         our_ids = seqs[i].output_ids
         assert seqs[i].status is SeqStatus.FINISHED
@@ -196,7 +197,7 @@ def run_engine(args) -> dict:
             if a != b:
                 break
             common += 1
-        ours, ref = first_logits[row], torch.from_numpy(ref_logits[i])
+        ours, ref = first_logit, torch.from_numpy(ref_logits[i])
         diff = (ours - ref).abs()
         rows.append({
             "index": i, "prompt": reference["prompts"][i]["prompt"][:120],

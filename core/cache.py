@@ -7,10 +7,17 @@ class PagedContext:
     """Paged cache view for one attention pass (slot_mapping is row-major).
 
     block_tables set -> decode from the cache; unset -> prefill over in-batch K/V.
+    num_new_tokens set -> chunked pass: a flat stream of N tokens, decode rows first.
     """
     slot_mapping: torch.Tensor                  # (N,) int64
     block_tables: torch.Tensor | None = None    # (B, max_blocks) int32
     seq_lens: torch.Tensor | None = None        # (B,) int64, length after write
+    num_new_tokens: torch.Tensor | None = None  # chunked pass: (B,) int64, tokens written per row
+    num_decode: int = 0                         # rows [0, num_decode) hold one token each
+    positions: torch.Tensor | None = None       # (N,) int64
+    chunk_width: int = 0                        # width of the padded chunk grid
+    chunk_index: torch.Tensor | None = None     # (P, chunk_width), position in the stream of each slot
+    chunk_flat: torch.Tensor | None = None      # (Np,), slot in the (P, chunk_width) grid of each real token
 
 
 class PagedKVCache:

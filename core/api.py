@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from core.cache_manager import KV_CACHE_MODES
 from core.device import resolve_device, resolve_dtype
 from core.engine import Engine, make_engine
-from core.scheduler import BATCHING_MODES
+from core.scheduler import BATCHING_MODES, DEFAULT_CHUNK_SIZE
 from core.sequence import SAMPLING_FIELDS, SamplingParams, Sequence, SeqStatus
 
 logger = logging.getLogger("lightllm.api")
@@ -89,7 +89,7 @@ class InferenceService:
                     await asyncio.sleep(0)                 # nothing to run: let new requests in
                     continue
                 self._healthy = True
-                for seq in batch.seqs:
+                for seq in batch.sampled:
                     st = self.active.get(seq.seq_id)
                     # A request finished early by a static batch stays in its rows; its
                     # stream is closed once and later rows produce nothing for it.
@@ -215,15 +215,16 @@ def build_chat_prompt_ids(tokenizer, messages: list[dict]) -> list[int]:
 def create_app(model, tokenizer, max_seqs: int = 8, max_len: int = None,
                model_name: str = "local-model", device=None, dtype=None,
                 batching_mode: str = "continuous", kv_cache_mode: str = "paged",
-                kv_tokens: int = None, eos_id=None, preempt: bool = True) -> FastAPI:
-    """`preempt` (continuous batching only, on by default here): see core.engine.make_engine."""
+                kv_tokens: int = None, eos_id=None, preempt: bool = True,
+                chunk_size: int = DEFAULT_CHUNK_SIZE) -> FastAPI:
+    """`preempt` and `chunk_size` (continuous batching only): see core.engine.make_engine."""
     if eos_id is None:
         eos_id = tokenizer.eos_token_id
     engine = make_engine(model, max_seqs=max_seqs, max_len=max_len,
                          eos_id=eos_id, pad_id=tokenizer.pad_token_id,
                          device=device, dtype=dtype,
                          batching_mode=batching_mode, kv_cache_mode=kv_cache_mode,
-                         kv_tokens=kv_tokens, preempt=preempt)
+                         kv_tokens=kv_tokens, preempt=preempt, chunk_size=chunk_size)
     service = InferenceService(engine, tokenizer)
 
     @asynccontextmanager
@@ -488,6 +489,10 @@ def main():
                         help="paged: blocks are allocated as a sequence grows; contiguous: its "
                              "maximum length is reserved up front in one run of blocks "
                              "(default: paged)")
+    parser.add_argument("--chunk-size", type=int, default=DEFAULT_CHUNK_SIZE,
+                        help="continuous batching: token budget of one forward pass, shared by the "
+                             "decode tokens and one chunk per prompt (default: %(default)s; "
+                             "0 runs every prompt whole)")
     parser.add_argument("--no-preempt", action="store_true",
                         help="continuous batching: do not evict running requests when the KV "
                              "pool runs out of blocks; the affected requests get a 503 instead "
@@ -501,13 +506,15 @@ def main():
     model, tokenizer, _ = load_model(args.model_id, args.device, args.dtype)
     param = next(model.parameters())
     print(f"model: {args.model_id} | device: {param.device} | dtype: {param.dtype}")
+    chunk = args.chunk_size or "whole prompts"
     print(f"batching: {args.batching_mode} | kv cache: {args.kv_cache_mode} | "
           f"max model len: {args.max_model_len} | block size: {args.block_size}")
+    print(f"chunked prefill: {chunk if args.batching_mode == 'continuous' else 'off (static batching)'}")
     app = create_app(model, tokenizer, max_seqs=args.max_seqs, max_len=args.max_model_len,
                       model_name=args.model_id, batching_mode=args.batching_mode,
                       kv_cache_mode=args.kv_cache_mode, kv_tokens=args.max_kv_tokens,
                       eos_id=eos_token_ids(args.model_id, tokenizer),
-                      preempt=not args.no_preempt)
+                      preempt=not args.no_preempt, chunk_size=args.chunk_size or None)
     cache = app.state.service.engine.runner.cache
     print(f"kv cache pool: {cache.num_blocks} blocks x {cache.block_size} tokens = "
           f"{2 * cache.k_cache.numel() * cache.k_cache.element_size() / 2**30:.2f} GiB")

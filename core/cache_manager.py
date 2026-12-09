@@ -42,7 +42,14 @@ class CacheManager:
         return self.num_free_blocks - reserve >= self._prompt_blocks(seq)
 
     def allocate(self, seq: Sequence) -> None:
-        self.append_tokens(seq.seq_id, len(seq.prefill_ids))
+        """Reserve every block the prefill needs; seq_lengths then counts the cached tokens."""
+        seq_id = seq.seq_id
+        self.append_tokens(seq_id, len(seq.prefill_ids))
+        self.seq_lengths[seq_id] = 0
+
+    def cached_tokens(self, seq_id: int) -> int:
+        """Tokens of the sequence that are in the cache."""
+        return self.seq_lengths.get(seq_id, 0)
 
     def needs_new_block(self, seq_id: int, num_new_tokens: int = 1) -> bool:
         """Whether the next `num_new_tokens` tokens reach beyond the sequence's allocated blocks."""
@@ -56,9 +63,8 @@ class CacheManager:
         new_blocks = -(-(cur_len + num_new_tokens) // self.block_size) - len(blocks)
         if new_blocks > self.allocator.num_free:
             raise MemoryError("KV Cache OOM: no free blocks available for allocation.")
-        for pos in range(cur_len, cur_len + num_new_tokens):
-            if pos % self.block_size == 0:      # first token of a new block
-                blocks.append(self.allocator.allocate())
+        for _ in range(new_blocks):
+            blocks.append(self.allocator.allocate())
         self.seq_lengths[seq_id] = cur_len + num_new_tokens
 
     def free(self, seq_id: int) -> None:
@@ -98,6 +104,32 @@ class CacheManager:
             slot_mapping=torch.tensor(slots, dtype=torch.long, device=device),
             block_tables=self.block_tables(seq_ids, device),
             seq_lens=self.seq_lens(seq_ids, device))
+
+    def mixed_context(self, seq_ids: list[int], num_new: list[int], num_decode: int, device) -> PagedContext:
+        """Chunked pass over the last `num_new` reserved tokens of each row."""
+        slots, positions = [], []
+        for seq_id, n in zip(seq_ids, num_new):
+            end = self.seq_lengths[seq_id]
+            slots += self._slots(seq_id, end - n, end)
+            positions += range(end - n, end)
+        ctx = PagedContext(
+            slot_mapping=torch.tensor(slots, dtype=torch.long, device=device),
+            block_tables=self.block_tables(seq_ids, device),
+            seq_lens=self.seq_lens(seq_ids, device),
+            num_new_tokens=torch.tensor(num_new, dtype=torch.long, device=device),
+            num_decode=num_decode,
+            positions=torch.tensor(positions, dtype=torch.long, device=device))
+        chunks = num_new[num_decode:]
+        if chunks:
+            ctx.chunk_width = max(chunks)
+            index, flat, offset = [], [], num_decode
+            for row, n in enumerate(chunks):
+                index += [offset + t for t in range(n)] + [offset] * (ctx.chunk_width - n)
+                flat += [row * ctx.chunk_width + t for t in range(n)]
+                offset += n
+            ctx.chunk_index = torch.tensor(index, dtype=torch.long, device=device).view(len(chunks), ctx.chunk_width)
+            ctx.chunk_flat = torch.tensor(flat, dtype=torch.long, device=device)
+        return ctx
 
     def block_tables(self, seq_ids: list[int], device) -> torch.Tensor:
         if not seq_ids:
@@ -146,7 +178,7 @@ class ContiguousCacheManager(CacheManager):
         num_blocks = self._blocks_for(seq)
         start = self.allocator.allocate(num_blocks)
         self.seq_block_tables[seq.seq_id] = list(range(start, start + num_blocks))
-        self.seq_lengths[seq.seq_id] = len(seq.prompt_ids)
+        self.seq_lengths[seq.seq_id] = 0
         self.seq_reserved[seq.seq_id] = self.reserved_len(seq)
 
     def append_tokens(self, seq_id: int, num_new_tokens: int) -> None:

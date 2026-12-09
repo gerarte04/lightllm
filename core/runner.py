@@ -12,6 +12,8 @@ from core.sequence import Batch, BatchPhase, Sequence, SeqStatus, pad_rows
 class ModelRunner:
     """Prefill: left-padded prompts, real K/V scattered into paged slots.
     Decode: (B,1) last tokens, K/V written then gathered via block tables.
+    Mixed batch (chunked prefill): one flat stream of the decode tokens followed
+    by the prompt chunks, every row attending over its K/V in the cache.
 
     kv_cache_mode: "paged" allocates blocks as a sequence grows, "contiguous"
     reserves its maximum length up front (see ContiguousCacheManager).
@@ -43,6 +45,8 @@ class ModelRunner:
 
     @torch.no_grad()
     def run(self, batch: Batch) -> list[int]:
+        if batch.phase is BatchPhase.MIXED and batch.chunks:
+            return self._mixed(batch)
         if batch.phase is BatchPhase.PREFILL:
             return self._prefill(batch.seqs)
         return self._decode(batch.seqs)
@@ -50,6 +54,9 @@ class ModelRunner:
     def _prefill(self, seqs: list[Sequence]) -> list[int]:
         # A preempted sequence replays its prompt and the output generated so far.
         rows = [s.prefill_ids for s in seqs]
+        with span("reserve"):
+            for seq, row in zip(seqs, rows):
+                self.cm.append_tokens(seq.seq_id, len(row))
         input_ids, pad_size = pad_rows(rows, self.pad_id, self.device)  # (B,T)
         # prompt blocks were reserved by Scheduler -> CacheManager.allocate
         with span("block_table"):
@@ -57,6 +64,29 @@ class ModelRunner:
         # Only the last position is sampled: skip the LM head for the other T-1 positions.
         logits = self.model(input_ids, cache=self.cache, pad_size=pad_size, ctx=ctx, logits_to_keep=1)
         return self._sample(seqs, logits[:, -1, :], history=(input_ids, pad_size))
+
+    def _mixed(self, batch: Batch) -> list[int]:
+        num_decode, chunks = batch.num_decode, batch.chunks
+        with span("reserve"):
+            for seq in batch.seqs[:num_decode]:
+                self.cm.append_tokens(seq.seq_id, 1)
+            for seq, (_, length) in zip(batch.seqs[num_decode:], chunks):
+                self.cm.append_tokens(seq.seq_id, length)
+        ids = [s.last_token for s in batch.seqs[:num_decode]]
+        last = {seq.seq_id: i for i, seq in enumerate(batch.seqs[:num_decode])}
+        offset = num_decode
+        for seq, (start, length) in zip(batch.seqs[num_decode:], chunks):
+            ids += seq.prefill_ids[start:start + length]
+            last[seq.seq_id] = offset + length - 1
+            offset += length
+        input_ids = torch.tensor(ids, dtype=torch.long, device=self.device)[None]       # (1,N)
+        with span("block_table"):
+            num_new = [1] * num_decode + [length for _, length in chunks]
+            ctx = self.cm.mixed_context([s.seq_id for s in batch.seqs], num_new, num_decode, self.device)
+        rows = [last[seq.seq_id] for seq in batch.sampled]
+        rows = torch.tensor(rows, dtype=torch.long, device=self.device)
+        logits = self.model(input_ids, cache=self.cache, ctx=ctx, logits_rows=rows)[0]  # (R,V)
+        return self._sample(batch.sampled, logits, history=self._history(batch.sampled))
 
     def _decode(self, seqs: list[Sequence]) -> list[int]:
         input_ids = torch.tensor([s.last_token for s in seqs], device=self.device)[:, None]    # (B,1)
@@ -71,10 +101,13 @@ class ModelRunner:
         with span("block_table"):
             ctx = self.cm.decode_context(seq_ids, 1, self.device)
         logits = self.model(input_ids, cache=self.cache, ctx=ctx)                             # (B,1,V)
-        history = None
-        if self._penalties(seqs):
-            history = pad_rows([s.prompt_ids + s.output_ids for s in seqs], self.pad_id, self.device)
-        return self._sample(seqs, logits[:, 0, :], history)
+        return self._sample(seqs, logits[:, 0, :], history=self._history(seqs))
+
+    def _history(self, seqs: list[Sequence]):
+        """Token history for the penalties: (ids, pad_size) or None."""
+        if not self._penalties(seqs):
+            return None
+        return pad_rows([s.prompt_ids + s.output_ids for s in seqs], self.pad_id, self.device)
 
     def _sample(self, seqs: list[Sequence], logits: torch.Tensor, history=None) -> list[int]:
         """logits (B,V); history is an optional (ids, pad_size) pair."""

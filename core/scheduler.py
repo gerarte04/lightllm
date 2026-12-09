@@ -4,15 +4,22 @@ from core.cache_manager import CacheManager
 from core.sequence import Batch, BatchPhase, Sequence, SeqStatus
 
 BATCHING_MODES = ("continuous", "static")
+DEFAULT_CHUNK_SIZE = 512
 
 
 class Scheduler:
-    """Continuous batching: requests join the running batch as soon as they fit."""
+    """Continuous batching: requests join the running batch as soon as they fit.
+
+    chunk_size caps the tokens of one forward pass: every running sequence whose
+    prompt is cached decodes, and the room left in the budget goes to prompts,
+    one chunk per sequence and step. None runs each prompt as a whole in a
+    prefill-only step.
+    """
 
     batching_mode = "continuous"
 
     def __init__(self, cm: CacheManager, eos_id: int, max_context: int, max_seqs: int = None,
-                 preempt: bool = False):
+                 preempt: bool = False, chunk_size: int = DEFAULT_CHUNK_SIZE):
         self.cm = cm
         self.waiting: deque[Sequence] = deque()
         self.running: list[Sequence] = []
@@ -25,6 +32,7 @@ class Scheduler:
         # are evicted and re-queued (their prefill replays prompt + output so far) instead of
         # raising MemoryError.
         self.preempt = preempt
+        self.chunk_size = chunk_size
         self.preemptions = 0
 
     def add(self, seq: Sequence):
@@ -54,12 +62,38 @@ class Scheduler:
     def schedule(self) -> Batch:
         # Blocks the running sequences need for their next token are kept free of new admissions.
         reserve = self._reserve_room() if self.preempt else 0
+        if self.chunk_size is None:
+            return self._schedule_whole_prompts(reserve)
+        decode, unfinished = [], []
+        for seq in self.running:
+            (decode if self.cm.cached_tokens(seq.seq_id) >= len(seq.prefill_ids) else unfinished).append(seq)
+        budget = max(self.chunk_size - len(decode), 0)
+        chunks = []
+        for seq in unfinished:                       # oldest first: a started prompt is finished first
+            if budget == 0:
+                break
+            chunks.append((seq, self._chunk(seq, budget)))
+            budget -= chunks[-1][1][1]
+        while self.waiting and budget > 0 and self._can_admit(self.waiting[0], reserve):
+            seq = self.waiting.popleft()
+            self._start(seq)
+            chunks.append((seq, self._chunk(seq, budget)))
+            budget -= chunks[-1][1][1]
+        finished = [seq for seq, (start, length) in chunks if start + length == len(seq.prefill_ids)]
+        return Batch(seqs=decode + [seq for seq, _ in chunks], phase=BatchPhase.MIXED,
+                     chunks=[chunk for _, chunk in chunks], token_rows=decode + finished)
+
+    def _schedule_whole_prompts(self, reserve: int) -> Batch:
         admitted = []
         while self.waiting and self._can_admit(self.waiting[0], reserve):
             self._start(self.waiting.popleft(), admitted)
         if admitted:
             return Batch(seqs=admitted, phase=BatchPhase.PREFILL)
         return Batch(seqs=list(self.running), phase=BatchPhase.DECODE)
+
+    def _chunk(self, seq: Sequence, budget: int) -> tuple[int, int]:
+        start = self.cm.cached_tokens(seq.seq_id)
+        return start, min(len(seq.prefill_ids) - start, budget)
 
     def _reserve_room(self) -> int:
         """Preempt sequences from the end of `running` until every remaining one gets the block
@@ -99,11 +133,12 @@ class Scheduler:
         self.waiting.appendleft(seq)                     # most progress first
         self.preemptions += 1
 
-    def _start(self, seq: Sequence, admitted: list[Sequence]):
+    def _start(self, seq: Sequence, admitted: list[Sequence] = None):
         self.cm.allocate(seq)
         seq.status = SeqStatus.RUNNING
-        admitted.append(seq)
         self.running.append(seq)
+        if admitted is not None:
+            admitted.append(seq)
 
     def _can_admit(self, seq: Sequence, reserve: int = 0) -> bool:
         if self.max_seqs is not None and len(self.running) >= self.max_seqs:
@@ -111,9 +146,9 @@ class Scheduler:
         return self.cm.can_allocate(seq, reserve)
 
     def update(self, batch: Batch, next_tokens: list[int]):
-        for seq, tok in zip(batch.seqs, next_tokens):
-            if batch.phase is BatchPhase.PREFILL:
-                seq.resumed = False                     # the replayed prefill is done
+        for seq, tok in zip(batch.sampled, next_tokens):
+            if batch.phase is not BatchPhase.DECODE:
+                seq.resumed = False                     # the (replayed) prefill is done
             if self._record(seq, tok):
                 self.cm.free(seq.seq_id)
         self.running = [s for s in self.running if s.status is not SeqStatus.FINISHED]

@@ -6,7 +6,7 @@ from core.device import vram_stats
 from core.model import Transformer
 from core.profiling import span
 from core.runner import ModelRunner
-from core.scheduler import BATCHING_MODES, Scheduler, StaticScheduler
+from core.scheduler import BATCHING_MODES, DEFAULT_CHUNK_SIZE, Scheduler, StaticScheduler
 from core.sequence import Batch, SamplingParams, Sequence
 
 
@@ -103,12 +103,15 @@ def make_engine(
         kv_cache_mode: str = "paged",
         kv_tokens: int = None,
         preempt: bool = False,
+        chunk_size: int = DEFAULT_CHUNK_SIZE,
         ) -> Engine:
     """device=None keeps the model's device; "auto" or an unavailable device falls back cuda -> mps -> cpu.
 
     batching_mode: "continuous" | "static"; kv_cache_mode: "paged" | "contiguous";
     kv_tokens: optional KV pool budget in tokens (default: max_seqs * max_len);
     eos_id: one token id or a collection of them;
+    chunk_size: token budget of one forward pass in continuous batching (see Scheduler);
+        None runs every prompt whole. Static batching always runs prompts whole;
         preempt: continuous batching only; off by default so that an exhausted paged KV pool
         still raises MemoryError (the benchmarks measure that point). When on, the newest
         running sequences are evicted and re-queued instead, and a request whose full length
@@ -121,6 +124,7 @@ def make_engine(
                          pad_id=pad_id, block_size=block_size, kv_cache_mode=kv_cache_mode,
                          kv_tokens=kv_tokens)
     scheduler_cls = StaticScheduler if batching_mode == "static" else Scheduler
+    chunk_size = chunk_size if batching_mode == "continuous" else None
     scheduler = scheduler_cls(runner.cm, eos_id=eos_id, max_context=runner.max_len, max_seqs=max_seqs,
-                              preempt=preempt and batching_mode == "continuous")
+                              preempt=preempt and batching_mode == "continuous", chunk_size=chunk_size)
     return Engine(scheduler, runner)
