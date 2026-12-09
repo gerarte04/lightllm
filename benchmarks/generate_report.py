@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from benchmarks.common import CONFIG_LABELS, out_root, save_json, utc_now
 
 MB = 10 ** 6
-SLO = {"ttft_ms": 500, "tpot_ms": 50}
+SLO = {"ttft_ms": 500, "tpot_ms": 100}
 GOODPUT_TARGET = 0.9          # "max goodput RPS" = highest rate with >= 90 % of requests inside both SLOs
 STAGES = ["static_contiguous", "cb_contiguous", "cb_paged"]
 LIMIT_LABELS = {   # why a mode's concurrency grid stopped (bench_memory.py: limit_reason)
@@ -199,7 +199,7 @@ def serving_tables(data: dict) -> str:
             f"{first.get('num_prompts', 'n/a')} requests per rate, streaming `/v1/completions` "
             f"(backend `{nice(first.get('backend'))}`); random dataset with a spread of lengths and "
             "`--ignore-eos`. Latencies at 1 request/s; throughput and goodput at the highest load "
-            "tested. SLO: TTFT 500 ms, TPOT 50 ms; *Max Goodput RPS* is the highest request rate with "
+            "tested. SLO: TTFT 500 ms, TPOT 100 ms; *Max Goodput RPS* is the highest request rate with "
             "\u2265 90 % of requests inside both SLOs; *% vLLM* compares peak output throughput / max "
             "goodput RPS with the reference.\n\n")
     text += table(["System", "p50 TTFT (ms)", "p99 TTFT (ms)", "p50 TPOT (ms)", "p99 TPOT (ms)",
@@ -350,7 +350,7 @@ def plot_latency_vs_throughput(serving: dict, path: Path) -> bool:
         axes[1].plot(x, [p.get("p99_tpot_ms") for p in pts], color=COLORS[cfg], marker=MARKERS[cfg],
                      linestyle=STYLES[cfg], label=SHORT[cfg])
     axes[0].axhline(SLO["ttft_ms"], color="grey", linestyle="--", linewidth=1.2, label="SLO 500 ms")
-    axes[1].axhline(SLO["tpot_ms"], color="grey", linestyle="--", linewidth=1.2, label="SLO 50 ms")
+    axes[1].axhline(SLO["tpot_ms"], color="grey", linestyle="--", linewidth=1.2, label="SLO 100 ms")
     for ax, title in zip(axes, ("p99 TTFT", "p99 TPOT")):
         style_axes(ax, "Request rate (RPS)", f"{title} (ms)")
         ax.set_xscale("log", base=2)

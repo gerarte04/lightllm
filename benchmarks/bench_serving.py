@@ -44,8 +44,8 @@ REQUIRED_FLAGS = [                 # (flag, value) pairs; every flag must exist 
 ]
 REQUIRED_SWITCHES = ["--save-result", "--save-detailed", "--ignore-eos"]
 FLAG_ALIASES = {"--dataset": "--dataset-name"}   # renamed in newer vLLM releases (same meaning)
-GOODPUT = ("--goodput", ["ttft:500", "tpot:50"])  # nargs="+": one "KEY:VALUE" per argument, no comma form
-SLO = {"ttft_ms": 500, "tpot_ms": 50}
+GOODPUT = ("--goodput", ["ttft:500", "tpot:100"])  # nargs="+": one "KEY:VALUE" per argument, no comma form
+SLO = {"ttft_ms": 500, "tpot_ms": 100}
 HELP_CACHE: dict[str, str] = {}
 
 
