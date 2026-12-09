@@ -1,6 +1,6 @@
 # Benchmark summary
 
-Generated 2026-12-09T15:24:07Z from `/root/lightllm/out`. Model `Qwen/Qwen3-8B`, dtype `bfloat16`, block_size 16, seed 0.
+Generated 2026-12-09T15:48:10Z from `out`. Model `Qwen/Qwen3-8B`, dtype `bfloat16`, block_size 16, seed 0.
 
 ## Reproducibility / Environment
 
@@ -98,10 +98,10 @@ Generated 2026-12-09T15:24:07Z from `/root/lightllm/out`. Model `Qwen/Qwen3-8B`,
 
 ## Step execution breakdown
 
-**Decode step breakdown** - `cb_paged`, seq_len 512, 10 warm-up + 20 measured steps, `torch.profiler`; step time is wall time without the profiler; category times are GPU kernel times; the remainder of the step is GPU idle time.
+**Decode step breakdown** - `cb_paged`, seq_len 512, 10 warm-up + 20 measured steps, `torch.profiler`; step time is wall time without the profiler; category times are GPU kernel times; the scheduler is the CPU time of the scheduler spans and the eager / dispatch share is the rest of the step with the GPU idle.
 
-| Batch | Step (ms) | Attention | Linear / MLP | Sampling, Norm/RoPE & Sync | Scheduler / CPU overhead | GPU idle |
-|---|---|---|---|---|---|---|
-| BS=1 | 45.31 | 1.89 (4%) | 16.70 (37%) | 2.42 (5%) | 24.04 (53%) | 53.0% |
-| BS=16 | 57.06 | 6.93 (12%) | 19.42 (34%) | 3.31 (6%) | 27.09 (47%) | 47.5% |
+| Batch | Step (ms) | Attention | Linear / MLP | Sampling, Norm/RoPE & Sync | Scheduler & Block Table | PyTorch Eager / CPU Dispatch (GPU idle) | GPU idle |
+|---|---|---|---|---|---|---|---|
+| BS=1 | 45.31 | 1.89 (4.18%) | 16.70 (36.85%) | 2.42 (5.35%) | 0.22 (0.50%) | 23.81 (52.55%) | 53.0% |
+| BS=16 | 57.06 | 6.93 (12.15%) | 19.42 (34.03%) | 3.31 (5.81%) | 0.93 (1.62%) | 26.17 (45.86%) | 47.5% |
 

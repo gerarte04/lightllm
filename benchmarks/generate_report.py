@@ -33,7 +33,10 @@ COLORS = {"vllm": "#000000", "cb_paged": "#0072B2", "cb_contiguous": "#D55E00",
 MARKERS = {"vllm": "o", "cb_paged": "s", "cb_contiguous": "^", "static_contiguous": "D"}
 STYLES = {"vllm": "-", "cb_paged": "-", "cb_contiguous": "--", "static_contiguous": ":"}
 CAT_COLORS = {"attention": "#0072B2", "gemm": "#E69F00", "sampling_norm": "#009E73",
-              "scheduler_cpu_overhead": "#BBBBBB"}
+              "scheduler": "#8C8C8C", "cpu_dispatch": "#DDDDDD"}
+OVERHEAD = {          # key -> (label, text colour on the plot)
+    "scheduler": ("Scheduler & Block Table", "white"),
+    "cpu_dispatch": ("PyTorch Eager / CPU Dispatch (GPU idle)", "black")}
 
 
 # ----------------------------------------------------------------------------- loading
@@ -95,6 +98,8 @@ def load_all(out: Path) -> dict:
                        ("profiler", raw / "profiler_breakdown.json")):
         if path.exists():
             data[name] = load_json(path)
+    if data["profiler"]:
+        split_overhead(data["profiler"])
     for cfg in SYSTEMS:
         folder = raw / "serving" / cfg
         points = [load_json(p) for p in sorted(folder.glob("rps_*.json"))] if folder.is_dir() else []
@@ -104,6 +109,30 @@ def load_all(out: Path) -> dict:
                                     "stop_reason": (load_json(folder / "sweep.json").get("stop_reason")
                                                     if (folder / "sweep.json").exists() else None)}
     return data
+
+
+def split_overhead(prof: dict) -> None:
+    """Split the former single 'Scheduler & Block Table / CPU overhead' category into the
+    scheduler spans and the rest (PyTorch eager / CPU dispatch)."""
+    for run in prof["runs"].values():
+        cats = run["categories"]
+        old = cats.get("scheduler_cpu_overhead")
+        if old is None or "cpu_dispatch" in cats:
+            continue
+        spans = run.get("scheduler_spans_cpu_ms") or {}
+        idle = old["ms_per_step"]
+        scheduler = min(sum(spans.values()), idle)
+        dispatch = idle - scheduler
+        share = old["share_pct"]
+        cats["scheduler"] = {"label": OVERHEAD["scheduler"][0], "ms_per_step": scheduler,
+                             "share_pct": share * scheduler / idle if idle else 0.0}
+        cats["cpu_dispatch"] = {"label": OVERHEAD["cpu_dispatch"][0], "ms_per_step": dispatch,
+                                "share_pct": share - cats["scheduler"]["share_pct"]}
+        del cats["scheduler_cpu_overhead"]
+    for name in ("categories", "scheduler_category"):
+        prof.pop(name, None)
+    prof["scheduler_category"] = OVERHEAD["scheduler"][0]
+    prof["dispatch_category"] = OVERHEAD["cpu_dispatch"][0]
 
 
 # ----------------------------------------------------------------------------- metrics.json
@@ -285,18 +314,19 @@ def breakdown_table(data: dict) -> str:
     prof = data["profiler"]
     if not prof:
         return "_No profiler data (out/raw/profiler_breakdown.json)._\n"
-    order = ["attention", "gemm", "sampling_norm", "scheduler_cpu_overhead"]
+    order = ["attention", "gemm", "sampling_norm", "scheduler", "cpu_dispatch"]
     rows = []
     for bs, run in prof["runs"].items():
         cats = run["categories"]
         cells = [f"BS={bs}", fmt(run["step_ms"], 2)]
         for key in order:
             c = cats.get(key)
-            cells.append(f"{c['ms_per_step']:.2f} ({c['share_pct']:.0f}%)" if c else "n/a")
+            cells.append(f"{c['ms_per_step']:.2f} ({c['share_pct']:.2f}%)" if c else "n/a")
         cells.append(fmt(run.get("gpu_idle_pct"), 1, "%"))
         rows.append(cells)
     run0 = next(iter(prof["runs"].values()))
-    basis = ("category times are GPU kernel times; the remainder of the step is GPU idle time"
+    basis = ("category times are GPU kernel times; the scheduler is the CPU time of the scheduler "
+             "spans and the eager / dispatch share is the rest of the step with the GPU idle"
              if str(run0.get("time_basis", "")).startswith("cuda")
              else "no CUDA device: category times are CPU operator times seen by the profiler and the "
                   "remainder is unattributed host time (development fallback, not a GPU measurement)")
@@ -304,7 +334,7 @@ def breakdown_table(data: dict) -> str:
             f"warm-up + {run0['measured_steps']} measured steps, `torch.profiler`; step time is wall time "
             f"without the profiler; {basis}.\n\n"
             + table(["Batch", "Step (ms)", "Attention", "Linear / MLP", "Sampling, Norm/RoPE & Sync",
-                     "Scheduler / CPU overhead", "GPU idle"], rows)) + "\n"
+                     *OVERHEAD["scheduler"][:1], *OVERHEAD["cpu_dispatch"][:1], "GPU idle"], rows)) + "\n"
 
 
 def build_summary(data: dict) -> str:
@@ -459,10 +489,10 @@ def plot_breakdown(prof, path: Path) -> bool:
 
     if not prof or not prof["runs"]:
         return False
-    order = ["attention", "gemm", "sampling_norm", "scheduler_cpu_overhead"]
+    order = ["attention", "gemm", "sampling_norm", "scheduler", "cpu_dispatch"]
     labels = {"attention": "Attention (PagedAttention / SDPA)", "gemm": "Linear / MLP (GEMM)",
-              "sampling_norm": "Sampling, LayerNorm/RoPE & Sync",
-              "scheduler_cpu_overhead": "Scheduler & Block Table / CPU overhead"}
+              "sampling_norm": "Sampling, LayerNorm/RoPE & Sync", **{k: v[0] for k, v in OVERHEAD.items()}}
+    dark = {k: v[1] for k, v in OVERHEAD.items()}
     keys = sorted(prof["runs"], key=lambda k: int(k))
     fig, ax = plt.subplots(figsize=(9, 4.6))
     xs = np.arange(len(keys))
@@ -479,9 +509,12 @@ def plot_breakdown(prof, path: Path) -> bool:
             if share >= 7:
                 ax.text(i, bottom + share / 2, f"{c['ms_per_step']:.1f} ms\n{share:.0f}%",
                         ha="center", va="center", fontsize=8.5,
-                        color="white" if key != "scheduler_cpu_overhead" else "black")
+                        color=dark.get(key, "white"))
             bottom += share
-        ax.text(i, 101.5, f"step {prof['runs'][bs]['step_ms']:.1f} ms", ha="center", va="bottom", fontsize=9)
+        sched = cats.get("scheduler")
+        note = f"step {prof['runs'][bs]['step_ms']:.1f} ms" + (
+            f" · scheduler {sched['ms_per_step']:.2f} ms ({sched['share_pct']:.1f}%)" if sched else "")
+        ax.text(i, 101.5, note, ha="center", va="bottom", fontsize=9)
     ax.set_xticks(xs, [f"BS={bs} (seq_len={prof['runs'][bs]['seq_len']})" for bs in keys])
     ax.set_ylim(0, 108)
     ax.set_yticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])

@@ -10,9 +10,11 @@ categories and measures how much of the step the GPU spends idle:
   1. Attention (PagedAttention / SDPA): cache write, K/V gather, SDPA;
   2. Linear / MLP (GEMM): QKV, output and MLP projections, LM head;
   3. Sampling, LayerNorm/RoPE & Sync: RMSNorms, QK-norm/RoPE, sampler, embedding;
-  4. Scheduler & Block Table / CPU overhead: everything that is not GPU work,
-     i.e. step wall time minus GPU busy time (scheduler, block tables, Python,
-     kernel-launch gaps and host-device synchronisation).
+  4. Scheduler & Block Table: CPU time of the scheduler spans (schedule, reserve,
+     block table, update);
+  5. PyTorch Eager / CPU Dispatch (GPU idle): the rest of the step wall time
+     minus GPU busy time, i.e. Python and kernel-launch gaps between the GPU
+     kernels of an eager step.
 
 On a machine without CUDA the categories are reported from CPU operator time
 instead and the idle share is left empty.
@@ -198,9 +200,12 @@ def profile_batch(model, batch_size: int, args) -> dict:
     else:
         total = max(step_ms, 1e-9)
         idle_ms = max(step_ms - busy, 0.0)
-    cat_ms["scheduler_cpu_overhead"] = idle_ms
-    profiled["categories"]["scheduler_cpu_overhead"] = {
-        "label": "Scheduler & Block Table / CPU overhead", "ms_per_step": idle_ms}
+    scheduler_ms = min(sum(profiled["scheduler_spans_cpu_ms"].values()), idle_ms)
+    cat_ms["scheduler"] = scheduler_ms
+    cat_ms["cpu_dispatch"] = idle_ms - scheduler_ms
+    profiled["categories"]["scheduler"] = {"label": "Scheduler & Block Table", "ms_per_step": scheduler_ms}
+    profiled["categories"]["cpu_dispatch"] = {
+        "label": "PyTorch Eager / CPU Dispatch (GPU idle)", "ms_per_step": idle_ms - scheduler_ms}
     shares = {k: 100.0 * v / total for k, v in cat_ms.items()}
     for key in profiled["categories"]:
         profiled["categories"][key]["share_pct"] = shares[key]
@@ -243,7 +248,8 @@ def main(argv=None) -> int:
         "model": args.model, "dtype": str(resolve_dtype(args.dtype)),
         "device": str(next(model.parameters()).device), "date": utc_now(),
         "categories": {k: v["label"] for k, v in CATEGORIES.items()},
-        "scheduler_category": "Scheduler & Block Table / CPU overhead",
+        "scheduler_category": "Scheduler & Block Table",
+        "dispatch_category": "PyTorch Eager / CPU Dispatch (GPU idle)",
         "runs": {},
     }
     for batch_size in args.batch_sizes:

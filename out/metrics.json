@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-09T15:24:07Z",
+  "generated_at": "2026-12-09T15:48:10Z",
   "environment": {
     "date": "2026-12-09T14:06:06Z",
     "hostname": "87a289a32fb9",
@@ -1208,12 +1208,6 @@
     "dtype": "torch.bfloat16",
     "device": "cuda:0",
     "date": "2026-12-09T15:23:24Z",
-    "categories": {
-      "attention": "Attention (PagedAttention / SDPA)",
-      "gemm": "Linear / MLP (GEMM)",
-      "sampling_norm": "Sampling, LayerNorm/RoPE & Sync"
-    },
-    "scheduler_category": "Scheduler & Block Table / CPU overhead",
     "runs": {
       "1": {
         "batch_size": 1,
@@ -1245,10 +1239,15 @@
             "ms_per_step": 2.423078749999749,
             "share_pct": 5.347586964883106
           },
-          "scheduler_cpu_overhead": {
-            "label": "Scheduler & Block Table / CPU overhead",
-            "ms_per_step": 24.036923451165276,
-            "share_pct": 53.04802352105056
+          "scheduler": {
+            "label": "Scheduler & Block Table",
+            "ms_per_step": 0.224869749999975,
+            "share_pct": 0.4962738185444917
+          },
+          "cpu_dispatch": {
+            "label": "PyTorch Eager / CPU Dispatch (GPU idle)",
+            "ms_per_step": 23.8120537011653,
+            "share_pct": 52.551749702506065
           }
         },
         "scheduler_cpu_ms_per_step": 0.224869749999975,
@@ -1404,10 +1403,15 @@
             "ms_per_step": 3.313409599999947,
             "share_pct": 5.8072477550406845
           },
-          "scheduler_cpu_overhead": {
-            "label": "Scheduler & Block Table / CPU overhead",
-            "ms_per_step": 27.092766841966892,
-            "share_pct": 47.48414123652429
+          "scheduler": {
+            "label": "Scheduler & Block Table",
+            "ms_per_step": 0.9263502500000451,
+            "share_pct": 1.6235678829729427
+          },
+          "cpu_dispatch": {
+            "label": "PyTorch Eager / CPU Dispatch (GPU idle)",
+            "ms_per_step": 26.166416591966847,
+            "share_pct": 45.860573353551345
           }
         },
         "scheduler_cpu_ms_per_step": 0.9263502500000452,
@@ -1533,6 +1537,8 @@
           "embed": 0.006046450000024288
         }
       }
-    }
+    },
+    "scheduler_category": "Scheduler & Block Table",
+    "dispatch_category": "PyTorch Eager / CPU Dispatch (GPU idle)"
   }
 }
